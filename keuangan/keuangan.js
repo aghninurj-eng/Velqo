@@ -504,23 +504,32 @@ function pDashboard() {
   <div class="panel"><h3>Transaksi terbaru</h3>${recent.length ? `<table><tr><th>Tanggal</th><th>Nomor</th><th>Keterangan</th><th>Jenis</th></tr>${recent.map(j => `<tr><td>${tgl(j.tanggal)}</td><td>${esc(j.nomor)}</td><td>${esc(j.keterangan)}</td><td><span class="tag">${esc(j.sumber)}</span></td></tr>`).join('')}</table>` : empty('Belum ada transaksi')}</div>`;
 }
 
-function pKasBank() {
-  const ak = kasAkun(); if (!st.kas || !akunBy(st.kas)) st.kas = ak[0] && ak[0].kode;
-  const m = sums(null, null);
-  const cards = ak.map(a => `<div class="card click ${a.kode === st.kas ? 'sel' : ''}" data-kas="${a.kode}"><div class="l">${esc(a.kode)} · ${esc(a.nama)}</div><div class="v">${rp(saldo(a, m))}</div></div>`).join('');
-  const rows = S.Jurnal.filter(j => j.kode_akun === st.kas).sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.id.localeCompare(b.id));
-  // Saldo berjalan dihitung dari seluruh mutasi, lalu hasilnya disaring menurut tanggal dan kata kunci.
-  let run = 0; const all = rows.map(j => ({ j, bal: run += j.debit - j.kredit }));
+// Baris histori kas: semua rekening kas/bank (st.kas kosong) atau satu rekening (st.kas terisi).
+// Saldo tiap baris selalu saldo rekening barisnya, dihitung dari seluruh mutasi sebelum disaring.
+function kasRiwayat() {
+  const kodes = new Set(kasAkun().map(a => a.kode)); if (st.kas && !kodes.has(st.kas)) st.kas = '';
+  const rows = S.Jurnal.filter(j => st.kas ? j.kode_akun === st.kas : kodes.has(j.kode_akun)).sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.id.localeCompare(b.id));
+  const run = {}; const all = rows.map(j => ({ j, bal: run[j.kode_akun] = (run[j.kode_akun] || 0) + j.debit - j.kredit }));
   const kq = st.kq.trim().toLowerCase();
-  const withBal = all.filter(({ j }) => (!st.kf || j.tanggal >= st.kf) && (!st.kt || j.tanggal <= st.kt) && (!kq || (j.nomor + ' ' + j.keterangan + ' ' + (j.sumber || '')).toLowerCase().includes(kq))).reverse();
-  const filtered = !!(st.kf || st.kt || kq), tm = withBal.reduce((x, r) => x + r.j.debit, 0), tk = withBal.reduce((x, r) => x + r.j.kredit, 0);
-  return `<h2>Kas &amp; Bank</h2><p class="fin-sub">Mutasi per rekening, otomatis dari jurnal (termasuk pembayaran faktur)</p>
+  const list = all.filter(({ j }) => (!st.kf || j.tanggal >= st.kf) && (!st.kt || j.tanggal <= st.kt) && (!kq || (j.nomor + ' ' + j.keterangan + ' ' + (j.sumber || '') + ' ' + akunNama(j.kode_akun)).toLowerCase().includes(kq)));
+  return { all, list, kq };
+}
+function pKasBank() {
+  const ak = kasAkun(), m = sums(null, null);
+  if (st.kas && !akunBy(st.kas)) st.kas = '';
+  // Kartu saldo hanya untuk rekening yang punya saldo (rekening yang sedang dipilih tetap tampil)
+  const aktif = ak.filter(a => Math.round(saldo(a, m)) || a.kode === st.kas), tot = aktif.reduce((x, a) => x + saldo(a, m), 0);
+  const cards = (aktif.length ? `<div class="card click ${st.kas ? '' : 'sel'}" data-kas=""><div class="l">Semua rekening</div><div class="v">${rp(tot)}</div></div>` : '')
+    + aktif.map(a => `<div class="card click ${a.kode === st.kas ? 'sel' : ''}" data-kas="${a.kode}"><div class="l">${esc(a.kode)} · ${esc(a.nama)}</div><div class="v">${rp(saldo(a, m))}</div></div>`).join('');
+  const { all, list, kq } = kasRiwayat(), withBal = list.slice().reverse();
+  const filtered = !!(st.kf || st.kt || kq), tm = list.reduce((x, r) => x + r.j.debit, 0), tk = list.reduce((x, r) => x + r.j.kredit, 0);
+  return `<h2>Kas &amp; Bank</h2><p class="fin-sub">Histori seluruh rekening, otomatis dari jurnal (termasuk pembayaran faktur). Klik kartu rekening untuk menyaring.</p>
   <div class="bar"><button class="pri" data-k="masuk">+ Kas Masuk</button><button class="pri" data-k="keluar">+ Kas Keluar</button><button data-k="transfer">⇄ Transfer</button></div>
-  <div class="cards">${cards || empty('Belum ada akun dengan kategori "Kas & Bank"')}</div>
+  <div class="cards">${cards || empty('Belum ada rekening kas/bank yang memiliki saldo')}</div>
   <div class="bar"><label class="mut">Dari <input type="date" id="kdari" value="${st.kf}"></label><label class="mut">Sampai <input type="date" id="ksampai" value="${st.kt}"></label>
-  <input id="kq" placeholder="Cari nomor / keterangan…" value="${esc(st.kq)}">${filtered ? '<button id="kreset">Reset</button>' : ''}<span class="sp"></span><button id="kxls">Unduh Excel</button></div>
-  <div class="panel"><h3>Mutasi ${st.kas ? esc(akunNama(st.kas)) : ''}${filtered ? ` <span class="mut" style="font-weight:400">· ${withBal.length} dari ${all.length} transaksi · masuk ${rp(tm)} · keluar ${rp(tk)}</span>` : ''}</h3>${withBal.length ? `<table><tr><th>Tanggal</th><th>Nomor</th><th>Keterangan</th><th class="r">Masuk</th><th class="r">Keluar</th><th class="r">Saldo</th><th></th></tr>
-  ${withBal.map(({ j, bal }) => `<tr><td>${tgl(j.tanggal)}</td><td>${esc(j.nomor)}</td><td>${esc(j.keterangan)}</td><td class="r ok">${j.debit ? rp(j.debit) : ''}</td><td class="r bad">${j.kredit ? rp(j.kredit) : ''}</td><td class="r">${rp(bal)}</td><td>${['KM', 'KK', 'TF'].includes(j.sumber) ? `<button class="sm" data-bk="${esc(j.ref)}" title="Bukti transaksi">📎${docsOf('kas', j.ref).length || ''}</button> <button class="sm" data-edk="${esc(j.ref)}">Edit</button> <button class="sm dan" data-delk="${esc(j.ref)}">Hapus</button>` : ''}</td></tr>`).join('')}</table>` : empty(filtered ? 'Tidak ada mutasi yang cocok dengan filter' : 'Belum ada mutasi')}</div>`;
+  <input id="kq" placeholder="Cari nomor / keterangan / rekening…" value="${esc(st.kq)}">${filtered ? '<button id="kreset">Reset</button>' : ''}<span class="sp"></span><button id="kxls">Unduh Excel</button></div>
+  <div class="panel"><h3>Histori ${st.kas ? esc(akunNama(st.kas)) : 'semua rekening'}${filtered ? ` <span class="mut" style="font-weight:400">· ${list.length} dari ${all.length} transaksi · masuk ${rp(tm)} · keluar ${rp(tk)}</span>` : ''}</h3>${withBal.length ? `<table><tr><th>Tanggal</th><th>Nomor</th>${st.kas ? '' : '<th>Rekening</th>'}<th>Keterangan</th><th class="r">Masuk</th><th class="r">Keluar</th><th class="r">${st.kas ? 'Saldo' : 'Saldo rekening'}</th><th></th></tr>
+  ${withBal.map(({ j, bal }) => `<tr><td>${tgl(j.tanggal)}</td><td>${esc(j.nomor)}</td>${st.kas ? '' : `<td>${esc(akunNama(j.kode_akun))}</td>`}<td>${esc(j.keterangan)}</td><td class="r ok">${j.debit ? rp(j.debit) : ''}</td><td class="r bad">${j.kredit ? rp(j.kredit) : ''}</td><td class="r">${rp(bal)}</td><td>${['KM', 'KK', 'TF'].includes(j.sumber) ? `<button class="sm" data-bk="${esc(j.ref)}" title="Bukti transaksi">📎${docsOf('kas', j.ref).length || ''}</button> <button class="sm" data-edk="${esc(j.ref)}">Edit</button> <button class="sm dan" data-delk="${esc(j.ref)}">Hapus</button>` : ''}</td></tr>`).join('')}</table>` : empty(filtered ? 'Tidak ada mutasi yang cocok dengan filter' : 'Belum ada mutasi')}</div>`;
 }
 function bindKasBank() {
   $('#kdari').onchange = e => { st.kf = e.target.value; render(); };
@@ -528,7 +537,7 @@ function bindKasBank() {
   $('#kq').oninput = e => { st.kq = e.target.value; const p = e.target.selectionStart; render(); const el = $('#kq'); el.focus(); el.setSelectionRange(p, p); };
   if ($('#kreset')) $('#kreset').onclick = () => { st.kf = st.kt = st.kq = ''; render(); };
   $('#kxls').onclick = () => (window.eksporKas ? window.eksporKas() : toast('Modul Excel belum termuat, muat ulang halaman', true));
-  $$('[data-kas]').forEach(el => el.onclick = () => { st.kas = el.dataset.kas; render(); });
+  $$('[data-kas]').forEach(el => el.onclick = () => { st.kas = el.dataset.kas === st.kas ? '' : el.dataset.kas; render(); });
   $$('[data-k]').forEach(el => el.onclick = () => kasForm(el.dataset.k));
   $$('[data-bk]').forEach(el => el.onclick = () => { const k = S.KasBank.find(x => x.id === el.dataset.bk); buktiModal('kas', el.dataset.bk, k ? k.nomor : ''); });
   $$('[data-edk]').forEach(el => el.onclick = () => { const k = S.KasBank.find(x => x.id === el.dataset.edk); if (k) kasForm(k.jenis, k); else toast('Data transaksi kas tidak ditemukan', true); });

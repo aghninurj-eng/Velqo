@@ -194,3 +194,7 @@ Tombol Simpan sekarang hanya menerima satu klik sampai prosesnya selesai, jadi k
 
 - **Persediaan → Unduh Excel**: file berisi lembar *Stok* (posisi, harga rata-rata, nilai, status per produk) dan *Mutasi Stok* (kartu stok semua produk dengan saldo qty dan nilai berjalan). Di jendela kartu stok satu produk ada tombol **Unduh Excel** yang hanya memuat produk itu.
 - **Kas & Bank**: mutasi rekening bisa disaring menurut **Dari/Sampai** tanggal dan kotak **cari** (nomor atau keterangan). Kolom saldo tetap saldo rekening yang sebenarnya, bukan dihitung ulang dari baris yang tampil. Tombol **Unduh Excel** mengikuti filter yang aktif (dengan baris saldo awal bila ada tanggal awal).
+
+## Histori Kas & Bank semua rekening
+
+Halaman **Kas & Bank** kini menampilkan histori transaksi **seluruh rekening** (dengan kolom Rekening). Klik kartu satu rekening untuk menyaring hanya rekening itu; klik lagi (atau kartu "Semua rekening") untuk kembali ke semua. Kartu saldo hanya memuat rekening yang bersaldo (rekening yang sedang dipilih tetap tampil). Filter tanggal, pencarian (termasuk nama rekening), dan Unduh Excel mengikuti tampilan yang aktif. Kolom saldo pada mode semua rekening adalah saldo rekening di baris tersebut.
