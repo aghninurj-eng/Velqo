@@ -215,28 +215,19 @@
     } catch (e) { console.error(e); toast('Gagal membuat file Excel: ' + (e.message || e), true); }
   }
 
-  // Kas & Bank: mutasi rekening yang sedang dipilih, mengikuti filter tanggal dan pencarian di layar, dengan saldo awal.
+  // Kas & Bank: histori sesuai tampilan di layar (semua rekening atau satu rekening, filter tanggal dan pencarian).
   function eksporKas() {
     if (!window.VelqoXlsx) return toast('Modul Excel belum termuat, muat ulang halaman', true);
-    const a = akunBy(st.kas); if (!a) return toast('Pilih rekening kas/bank dulu', true);
     try {
-      const rows = S.Jurnal.filter(j => j.kode_akun === a.kode).sort((x, y) => x.tanggal.localeCompare(y.tanggal) || x.id.localeCompare(y.id));
-      const kq = st.kq.trim().toLowerCase(), before = rows.filter(j => st.kf && j.tanggal < st.kf).reduce((x, j) => x + j.debit - j.kredit, 0);
-      const sel_ = rows.filter(j => (!st.kf || j.tanggal >= st.kf) && (!st.kt || j.tanggal <= st.kt) && (!kq || (j.nomor + ' ' + j.keterangan + ' ' + (j.sumber || '')).toLowerCase().includes(kq)));
-      const wb = new VelqoXlsx.Book(), sh = wb.sheet('Mutasi Kas', { cols: [12, 20, 46, 16, 16, 18], freeze: 6 });
-      header(sh, 6, 'Mutasi ' + a.kode + ' · ' + a.nama, (st.kf || st.kt ? 'Periode ' + (st.kf ? fmtTgl(st.kf) : 'awal') + ' s/d ' + (st.kt ? fmtTgl(st.kt) : 'sekarang') : 'Semua periode') + (kq ? ' · pencarian "' + st.kq.trim() + '"' : ''));
-      sh.row([{ v: 'Tanggal', s: sty.head }, { v: 'Nomor', s: sty.head }, { v: 'Keterangan', s: sty.head }, { v: 'Masuk (Rp)', s: sty.headR }, { v: 'Keluar (Rp)', s: sty.headR }, { v: 'Saldo (Rp)', s: sty.headR }]);
-      let run = Math.round(before), prev;
-      if (st.kf && !kq) prev = sh.row([{ v: '', s: sty.item }, { v: '', s: sty.item }, { v: 'Saldo awal', s: { i: true, indent: 1, bottom: 'hair', bc: 'D5DDD9' } }, { v: '', s: sty.num }, { v: '', s: sty.num }, { v: run, s: sty.num }]);
-      // Bila disaring kata kunci, saldo berjalan tetap saldo rekening sebenarnya (bukan hanya baris yang cocok).
-      const first = sh.n + 1; let td = 0, tk = 0;
-      const all = rows.map(j => ({ j, bal: 0 })); let b = 0; all.forEach(r => { b += r.j.debit - r.j.kredit; r.bal = b; });
-      const balOf = new Map(all.map(r => [r.j.id, r.bal]));
-      sel_.forEach(j => { td += j.debit; tk += j.kredit; sh.row([{ d: j.tanggal, s: { bottom: 'hair', bc: 'D5DDD9' } }, { v: j.nomor, s: sty.itemKode }, { v: j.keterangan, s: { bottom: 'hair', bc: 'D5DDD9' } }, { v: Math.round(j.debit) || '', s: sty.num }, { v: Math.round(j.kredit) || '', s: sty.num }, { v: Math.round(balOf.get(j.id)), s: sty.num }]); });
+      const a = st.kas ? akunBy(st.kas) : null, { list, kq } = kasRiwayat();
+      const wb = new VelqoXlsx.Book(), sh = wb.sheet('Histori Kas', { cols: [12, 18, 28, 44, 16, 16, 18], freeze: 6 });
+      header(sh, 7, 'Histori Kas & Bank · ' + (a ? a.kode + ' ' + a.nama : 'semua rekening'), (st.kf || st.kt ? 'Periode ' + (st.kf ? fmtTgl(st.kf) : 'awal') + ' s/d ' + (st.kt ? fmtTgl(st.kt) : 'sekarang') : 'Semua periode') + (kq ? ' · pencarian "' + st.kq.trim() + '"' : ''));
+      sh.row([{ v: 'Tanggal', s: sty.head }, { v: 'Nomor', s: sty.head }, { v: 'Rekening', s: sty.head }, { v: 'Keterangan', s: sty.head }, { v: 'Masuk (Rp)', s: sty.headR }, { v: 'Keluar (Rp)', s: sty.headR }, { v: 'Saldo rekening (Rp)', s: sty.headR }]);
+      const first = sh.n + 1; let td = 0, tk = 0; const line = { bottom: 'hair', bc: 'D5DDD9' };
+      list.forEach(({ j, bal }) => { td += j.debit; tk += j.kredit; sh.row([{ d: j.tanggal, s: line }, { v: j.nomor, s: sty.itemKode }, { v: akunNama(j.kode_akun), s: line }, { v: j.keterangan, s: line }, { v: Math.round(j.debit) || '', s: sty.num }, { v: Math.round(j.kredit) || '', s: sty.num }, { v: Math.round(bal), s: sty.num }]); });
       const last = sh.n;
-      sh.row([{ v: '', s: sty.grand }, { v: '', s: sty.grand }, { v: 'Total', s: sty.grand }, sel_.length ? { f: `SUM(D${first}:D${last})`, v: Math.round(td), s: sty.grandN } : { v: 0, s: sty.grandN }, sel_.length ? { f: `SUM(E${first}:E${last})`, v: Math.round(tk), s: sty.grandN } : { v: 0, s: sty.grandN }, { v: sel_.length ? Math.round(balOf.get(sel_[sel_.length - 1].id)) : run, s: sty.grandN }]);
-      void prev;
-      wb.download('Velqo-Kas-' + a.kode + '-' + today() + '.xlsx');
+      sh.row([{ v: '', s: sty.grand }, { v: '', s: sty.grand }, { v: '', s: sty.grand }, { v: 'Total', s: sty.grand }, list.length ? { f: `SUM(E${first}:E${last})`, v: Math.round(td), s: sty.grandN } : { v: 0, s: sty.grandN }, list.length ? { f: `SUM(F${first}:F${last})`, v: Math.round(tk), s: sty.grandN } : { v: 0, s: sty.grandN }, { v: '', s: sty.grand }]);
+      wb.download('Velqo-Kas-' + (a ? a.kode : 'semua') + '-' + today() + '.xlsx');
       toast('File Excel diunduh');
     } catch (e) { console.error(e); toast('Gagal membuat file Excel: ' + (e.message || e), true); }
   }
