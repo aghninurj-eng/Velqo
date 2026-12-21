@@ -8,7 +8,7 @@
 // Alternatif yang lebih aman: simpan di Project Settings > Script Properties dengan nama TOKEN.
 // Jika properti itu ada, nilainya dipakai dan baris di bawah diabaikan, sehingga token tidak
 // perlu ditulis di kode (dan tidak ikut ter-commit ke GitHub).
-const TOKEN = 'GANTI_TOKEN_RAHASIA';
+const TOKEN = 'admin123';
 
 const SHEETS = {
   Akun:      ['kode', 'nama', 'tipe', 'kategori'],
