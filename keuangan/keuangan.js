@@ -62,32 +62,69 @@ const Store = {
   asetReady: true, // false bila belum punya sheet Aset (Code.gs versi 6)
   biayaReady: true, // false bila belum punya sheet FakturBiaya (Code.gs versi 4)
   async post(body) {
+    if (this.pending) await this.pending; // jangan menulis di atas data simpanan yang belum diperbarui
     const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, token: TOKEN }) });
     const j = await r.json();
     if (!j.ok) throw new Error(apiErr(j, 'Permintaan gagal'));
     return j;
   },
-  async loadAll() {
-    if (this.live) {
-      const r = await fetch(API_URL + (API_URL.includes('?') ? '&' : '?') + 'action=all&token=' + encodeURIComponent(TOKEN));
-      const j = await r.json();
-      if (!j.ok) throw new Error(apiErr(j, 'Gagal memuat data'));
-      S = j.data; this.ver = j.v || 0;
-      this.invReady = ['Produk', 'FakturItem', 'Stok'].every(k => Array.isArray(S[k]));
-      this.biayaReady = Array.isArray(S.FakturBiaya);
-      this.asetReady = Array.isArray(S.Aset);
-      this.logReady = Array.isArray(S.Log);
-    } else {
-      const raw = localStorage.getItem('velqo_demo');
-      if (raw) S = JSON.parse(raw);
-      else { S = { Akun: DEFAULT_COA.map(a => ({ ...a })), Jurnal: [], Faktur: [], KasBank: [], Produk: [], FakturItem: [], Stok: [], FakturBiaya: [], Aset: [], Log: [], Dokumen: [] }; await seedDemo(); }
-    }
+  // Tampilan cepat: data terakhir disimpan di peramban (stale-while-revalidate). Halaman langsung tampil dari simpanan,
+  // data terbaru diambil di latar dan menggantikannya begitu tiba. `pending` = janji pembaruan yang sedang berjalan.
+  pending: null,
+  cacheKey: 'velqo_cache',
+  readCache() {
+    try { const c = JSON.parse(localStorage.getItem(this.cacheKey) || 'null'); return c && c.u === API_URL && c.d && Array.isArray(c.d.Akun) ? c : null; } catch (e) { return null; }
+  },
+  writeCache() {
+    try { const d = { ...S, Log: [] }; localStorage.setItem(this.cacheKey, JSON.stringify({ u: API_URL, t: Date.now(), v: this.ver, d })); }
+    catch (e) { try { localStorage.removeItem(this.cacheKey); } catch (e2) { /* penyimpanan penuh atau diblokir: lewati */ } }
+  },
+  clearCache() { try { localStorage.removeItem(this.cacheKey); } catch (e) { /* abaikan */ } },
+  normalize() {
     for (const k of SHEET_NAMES) S[k] = S[k] || [];
     for (const k in NUMF) S[k].forEach(r => NUMF[k].forEach(f => r[f] = num(r[f])));
     S.Jurnal.forEach(j => j.kode_akun = String(j.kode_akun));
     S.Akun.forEach(a => a.kode = String(a.kode));
   },
-  save() { if (!this.live) localStorage.setItem('velqo_demo', JSON.stringify(S)); },
+  async fetchLive(fresh) {
+    const r = await fetch(API_URL + (API_URL.includes('?') ? '&' : '?') + 'action=all&lazy=1' + (fresh ? '&fresh=1' : '') + '&token=' + encodeURIComponent(TOKEN));
+    const j = await r.json();
+    if (!j.ok) throw new Error(apiErr(j, 'Gagal memuat data'));
+    S = j.data; this.ver = j.v || 0;
+    this.invReady = ['Produk', 'FakturItem', 'Stok'].every(k => Array.isArray(S[k]));
+    this.biayaReady = Array.isArray(S.FakturBiaya);
+    this.asetReady = Array.isArray(S.Aset);
+    this.logReady = this.ver >= 11 ? true : Array.isArray(S.Log); // Code.gs v11 tidak mengirim Log (hanya ditulis, tidak dibaca)
+    this.normalize(); this.writeCache();
+  },
+  // Ambil data terbaru di latar; tampilan diganti setelah dialog ditutup agar isian pengguna tidak terganggu.
+  refresh(fresh) {
+    const tag = $('#modeTag'); if (tag) tag.textContent = 'Memperbarui data…';
+    this.pending = (async () => {
+      try { await this.fetchLive(fresh); if (tag) tag.textContent = 'Terhubung ke Spreadsheet'; }
+      catch (e) { if (tag) tag.textContent = 'Data tersimpan (gagal memperbarui)'; console.warn('Pembaruan data gagal', e); toast('Gagal memperbarui data: ' + (e.message || e), true); }
+      finally { this.pending = null; }
+    })();
+    return this.pending;
+  },
+  async loadAll() {
+    if (this.live) {
+      const c = this.readCache();
+      if (c) {
+        S = c.d; this.ver = c.v || 0; this.invReady = ['Produk', 'FakturItem', 'Stok'].every(k => Array.isArray(S[k])); this.biayaReady = Array.isArray(S.FakturBiaya); this.asetReady = Array.isArray(S.Aset);
+        this.logReady = this.ver >= 11 ? true : Array.isArray(S.Log); this.normalize();
+        this.refresh().then(() => { const wait = setInterval(() => { if (!dlg.open && !busy) { clearInterval(wait); render(); } }, 400); });
+        return;
+      }
+      await this.fetchLive();
+    } else {
+      const raw = localStorage.getItem('velqo_demo');
+      if (raw) S = JSON.parse(raw);
+      else { S = { Akun: DEFAULT_COA.map(a => ({ ...a })), Jurnal: [], Faktur: [], KasBank: [], Produk: [], FakturItem: [], Stok: [], FakturBiaya: [], Aset: [], Log: [], Dokumen: [] }; await seedDemo(); }
+      this.normalize();
+    }
+  },
+  save() { if (!this.live) localStorage.setItem('velqo_demo', JSON.stringify(S)); else this.writeCache(); },
   async append(sheet, rows) { if (this.live) await this.post({ action: 'append', sheet, rows }); S[sheet].push(...rows); this.save(); },
   // Simpan beberapa sheet dalam satu permintaan ({Faktur:[...], Stok:[...], Jurnal:[...]}) agar tidak setengah jadi.
   // `updates` = [{sheet, field, value, patch}] dan `removes` = [{sheet, field, value}] dijalankan bersama append dalam satu permintaan
@@ -459,7 +496,7 @@ let busy = false;
 async function run(fn, okMsg) {
   if (busy) return;
   busy = true; const btns = $$('#dfoot button'); btns.forEach(b => { b.disabled = true; });
-  try { await fn(); if (okMsg) toast(okMsg); dlg.open && dlg.close(); render(); }
+  try { if (Store.pending) await Store.pending; await fn(); if (okMsg) toast(okMsg); dlg.open && dlg.close(); render(); }
   catch (e) { toast(e.message || String(e), true); btns.forEach(b => { if (b.isConnected) b.disabled = false; }); }
   finally { busy = false; }
 }
@@ -982,13 +1019,15 @@ function pPengaturan() {
   <form id="cf" class="f"><div class="full"><label>URL Web App Apps Script (berakhiran /exec)</label><input name="url" value="${esc(saved.url || CONFIG.API_URL)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
   <div class="full"><label>Token (sama dengan TOKEN di Code.gs)</label><input name="token" type="password" value="${esc(saved.token || CONFIG.TOKEN)}" autocomplete="off"></div></form>
   <div class="bar" style="margin-top:12px"><button class="pri" id="svc">Simpan &amp; muat ulang</button><button id="tst">Tes koneksi</button>${Store.live ? '<button id="off">Kembali ke mode demo</button>' : '<button class="dan" id="rst">Reset data demo</button>'}</div></div>
+  ${Store.live ? `<div class="panel"><h3>Kecepatan &amp; data tersimpan</h3><p class="mut" style="margin:0 0 8px">Halaman tampil dari data terakhir yang tersimpan di peramban ini, lalu diperbarui di latar. Gunakan tombol ini bila Spreadsheet diedit langsung (di luar web) dan hasilnya belum terlihat.</p><div class="bar"><button id="segar">Segarkan data dari Spreadsheet</button><button id="hapuscache">Hapus data tersimpan di peramban</button></div></div>` : ''}
   <div class="panel"><h3>Nama usaha</h3><div class="bar"><input id="nu" value="${esc(namaUsaha())}" style="max-width:320px"><button id="snu">Simpan</button></div><p class="mut" style="margin:6px 0 0">Tampil di judul Laporan Laba Rugi dan file Excel.</p></div>
   <div class="panel"><h3>Catatan keamanan</h3><p class="mut" style="margin:0">Token disimpan di browser perangkat ini dan dikirim ke Apps Script pada setiap permintaan. Jangan menaruh token asli di file yang dipublikasikan ke repositori GitHub publik; isi lewat halaman ini saja.</p></div>`;
 }
 function bindPengaturan() {
+  if ($('#segar')) { $('#segar').onclick = async () => { $('#segar').disabled = true; await Store.refresh(true); render(); toast('Data diperbarui dari Spreadsheet'); }; $('#hapuscache').onclick = () => { Store.clearCache(); toast('Data tersimpan di peramban dihapus'); }; }
   $('#snu').onclick = () => { try { localStorage.setItem('velqo_nama', $('#nu').value.trim() || 'Velqo'); toast('Nama usaha disimpan'); } catch (e) { toast('Gagal menyimpan', true); } };
   const get = () => Object.fromEntries(new FormData($('#cf')));
-  $('#svc').onclick = () => { const v = get(); localStorage.setItem('velqo_cfg', JSON.stringify({ url: v.url.trim(), token: v.token.trim() })); location.reload(); };
+  $('#svc').onclick = () => { const v = get(); localStorage.setItem('velqo_cfg', JSON.stringify({ url: v.url.trim(), token: v.token.trim() })); Store.clearCache(); location.reload(); };
   $('#tst').onclick = async () => { const v = get(); try { const r = await fetch(v.url.trim() + '?action=all&token=' + encodeURIComponent(v.token.trim())); const j = await r.json(); j.ok ? toast('Koneksi berhasil: ' + j.data.Akun.length + ' akun terbaca' + (j.v >= BACKEND_VERSI ? '' : ' (Code.gs lama: perbarui agar fitur terbaru aktif)')) : toast(apiErr(j, 'Gagal'), true); } catch (e) { toast('Gagal terhubung: ' + e.message, true); } };
   if ($('#off')) $('#off').onclick = () => { localStorage.removeItem('velqo_cfg'); location.reload(); };
   if ($('#rst')) $('#rst').onclick = () => { if (confirm('Hapus semua data demo?')) { localStorage.removeItem('velqo_demo'); location.reload(); } };

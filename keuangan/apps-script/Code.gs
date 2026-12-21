@@ -164,12 +164,26 @@ function doGet(e) {
     const ae = authError_(e.parameter.token);
     if (ae) return json_({ ok: false, error: ae });
     if (e.parameter.action === 'all') {
-      const data = {};
-      Object.keys(SHEETS).forEach(function (n) {
-        // Sheet tambahan (persediaan, aset, log) boleh belum ada: dilewati supaya aplikasi tetap jalan dan menawarkan pembaruan.
-        try { data[n] = read_(n); } catch (err) { if (CORE.indexOf(n) >= 0) throw err; }
-      });
-      return json_({ ok: true, data: data });
+      // lazy=1: tanpa sheet Log (hanya ditulis, tidak dibaca halaman). Versi ini disimpan di CacheService sampai ada penulisan baru.
+      // fresh=1: lewati cache dan baca ulang dari sheet (mis. setelah sheet diedit manual).
+      const lazy = e.parameter.lazy === '1', fresh = e.parameter.fresh === '1';
+      if (lazy && !fresh) {
+        const hit = cacheGet_();
+        if (hit) return ContentService.createTextOutput('{"v":' + VERSI + ',"ok":true,"cache":true,"data":' + hit + '}').setMimeType(ContentService.MimeType.JSON);
+      }
+      // Membaca di bawah kunci yang sama dengan penulisan, supaya cache tidak diisi data lama yang berpapasan dengan penulisan.
+      const lock = LockService.getScriptLock(); let got = false;
+      try { got = lock.tryLock(8000); } catch (err) { got = false; }
+      try {
+        const data = {};
+        Object.keys(SHEETS).forEach(function (n) {
+          if (lazy && n === 'Log') return;
+          // Sheet tambahan (persediaan, aset, log) boleh belum ada: dilewati supaya aplikasi tetap jalan dan menawarkan pembaruan.
+          try { data[n] = read_(n); } catch (err) { if (CORE.indexOf(n) >= 0) throw err; }
+        });
+        if (lazy && got) cachePut_(JSON.stringify(data));
+        return json_({ ok: true, data: data });
+      } finally { if (got) lock.releaseLock(); }
     }
     return json_({ ok: true, pesan: 'API Keuangan aktif' });
   } catch (err) {
@@ -178,12 +192,13 @@ function doGet(e) {
 }
 
 function doPost(e) {
-  const lock = LockService.getScriptLock();
+  const lock = LockService.getScriptLock(); let wrote = false;
   try {
     lock.waitLock(20000);
     const b = JSON.parse(e.postData.contents);
     const ae = authError_(b.token);
     if (ae) return json_({ ok: false, error: ae });
+    if (b.action !== 'getfile') wrote = true; // penulisan: cache data dibuang di blok finally
     if (b.action === 'multi') {
       // Beberapa sheet sekaligus dalam satu kunci, supaya faktur + item + stok + jurnal tersimpan bersama.
       const ops = b.ops || [];
@@ -213,9 +228,32 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: String(err) });
   } finally {
+    if (wrote) cacheDrop_();
     lock.releaseLock();
   }
 }
+
+// Cache hasil action=all (CacheService maks. 100 KB per nilai, jadi dipecah). Habis sendiri dalam 10 menit; dibuang setiap ada penulisan.
+const CACHE_TTL = 600, CACHE_CHUNK = 32000, CACHE_MAX_CHUNK = 90;
+function cacheGet_() {
+  try {
+    const c = CacheService.getScriptCache(), n = Number(c.get('all_meta'));
+    if (!(n > 0 && n <= CACHE_MAX_CHUNK)) return null;
+    const keys = []; for (let i = 0; i < n; i++) keys.push('all_' + i);
+    const got = c.getAll(keys); let out = '';
+    for (let i = 0; i < n; i++) { const p = got['all_' + i]; if (p == null) return null; out += p; }
+    return out;
+  } catch (err) { return null; }
+}
+function cachePut_(str) {
+  try {
+    const n = Math.ceil(str.length / CACHE_CHUNK); if (n > CACHE_MAX_CHUNK) return; // terlalu besar untuk cache: dilewati
+    const c = CacheService.getScriptCache(), o = {};
+    for (let i = 0; i < n; i++) o['all_' + i] = str.substr(i * CACHE_CHUNK, CACHE_CHUNK);
+    c.putAll(o, CACHE_TTL); c.put('all_meta', String(n), CACHE_TTL);
+  } catch (err) { /* cache gagal: abaikan, data tetap dibaca dari sheet */ }
+}
+function cacheDrop_() { try { CacheService.getScriptCache().remove('all_meta'); } catch (err) { /* abaikan */ } }
 
 // Naikkan angka ini setiap Code.gs diubah; halaman Keuangan memakainya untuk mendiagnosis deployment yang belum diperbarui.
 const VERSI = 9;
