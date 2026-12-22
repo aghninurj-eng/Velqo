@@ -63,7 +63,7 @@ const COA = [
 
 /** Jalankan SEKALI dari editor: membuat sheet, header, format teks, dan daftar akun awal. */
 /* ---------- Bukti transaksi (Google Drive) ---------- */
-const MAX_DOC = 4 * 1024 * 1024; // 4 MB per file
+const MAX_DOC = 10 * 1024 * 1024; // 10 MB per file
 const DOC_TIPE = ['faktur', 'kas', 'jurnal'];
 
 // Folder induk bukti: Drive Saya > KEUANGAN VELQO 2026 > Bukti Transaksi (nama ada di ROOT_PATH). Bisa dipaksa ke folder lain dengan
@@ -89,7 +89,7 @@ function subfolder_(root, name) {
 function hex_(bytes) { return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join(''); }
 // Jenis file ditentukan dari isi file (magic bytes), bukan dari nama atau tipe yang dikirim browser.
 function sniff_(b) {
-  if (b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return 'application/pdf';
+  for (let i = 0, n = Math.min(b.length - 4, 1024); i <= n; i++) if (b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46) return 'application/pdf'; // %PDF boleh dalam 1024 byte pertama
   if (b.length > 3 && (b[0] & 0xff) === 0xff && (b[1] & 0xff) === 0xd8 && (b[2] & 0xff) === 0xff) return 'image/jpeg';
   if (b.length > 8 && (b[0] & 0xff) === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
   if (b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
@@ -102,7 +102,7 @@ function uploadDoc_(b) {
   if (!b.ref_id) throw new Error('Transaksi acuan kosong');
   const bytes = Utilities.base64Decode(String(b.data || ''));
   if (!bytes.length) throw new Error('File kosong');
-  if (bytes.length > MAX_DOC) throw new Error('File terlalu besar (maksimal 4 MB)');
+  if (bytes.length > MAX_DOC) throw new Error('File terlalu besar (maksimal 10 MB)');
   const mime = sniff_(bytes);
   if (!mime) throw new Error('Format tidak didukung. Gunakan PDF, JPG, PNG atau WebP.');
   const sha = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes));
@@ -256,7 +256,7 @@ function cachePut_(str) {
 function cacheDrop_() { try { CacheService.getScriptCache().remove('all_meta'); } catch (err) { /* abaikan */ } }
 
 // Naikkan angka ini setiap Code.gs diubah; halaman Keuangan memakainya untuk mendiagnosis deployment yang belum diperbarui.
-const VERSI = 9;
+const VERSI = 11;
 
 function token_() {
   const p = PropertiesService.getScriptProperties().getProperty('TOKEN');

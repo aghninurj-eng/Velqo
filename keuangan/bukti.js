@@ -9,7 +9,7 @@
 */
 (function () {
   'use strict';
-  const MAX = 4 * 1024 * 1024;
+  const MAX = 10 * 1024 * 1024;
   const KAT = {
     faktur: ['Faktur / invoice', 'Bukti pembayaran', 'Surat jalan / resi', 'Tangkapan layar marketplace', 'Lainnya'],
     kas: ['Bukti transfer', 'Nota / kwitansi', 'Mutasi rekening', 'Lainnya'],
@@ -35,7 +35,8 @@
   const fromB64 = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
   function sniff(u) {
     const a = i => u[i];
-    if (u.length > 4 && a(0) === 0x25 && a(1) === 0x50 && a(2) === 0x44 && a(3) === 0x46) return 'application/pdf';
+    // PDF: penanda %PDF boleh tidak di byte pertama (banyak PDF dari aplikasi/scanner diawali spasi atau byte lain, spesifikasi mengizinkan dalam 1024 byte pertama)
+    for (let i = 0, n = Math.min(u.length - 4, 1024); i <= n; i++) if (a(i) === 0x25 && a(i + 1) === 0x50 && a(i + 2) === 0x44 && a(i + 3) === 0x46) return 'application/pdf';
     if (u.length > 3 && a(0) === 0xff && a(1) === 0xd8 && a(2) === 0xff) return 'image/jpeg';
     if (u.length > 8 && a(0) === 0x89 && a(1) === 0x50 && a(2) === 0x4e && a(3) === 0x47) return 'image/png';
     if (u.length > 12 && a(0) === 0x52 && a(1) === 0x49 && a(2) === 0x46 && a(3) === 0x46 && a(8) === 0x57 && a(9) === 0x45 && a(10) === 0x42 && a(11) === 0x50) return 'image/webp';
@@ -56,7 +57,7 @@
         if (blob && (blob.size < u.length || k < 1)) { u = new Uint8Array(await blob.arrayBuffer()); mime = 'image/jpeg'; nama = nama.replace(/\.\w+$/, '') + '.jpg'; }
       } catch (e) { /* gambar tidak bisa didekode ulang: pakai file asli */ }
     }
-    if (u.length > MAX) throw new Error('File terlalu besar (' + kb(u.length) + '). Maksimal 4 MB.');
+    if (u.length > MAX) throw new Error('File terlalu besar (' + kb(u.length) + '). Maksimal 10 MB.');
     return { u, mime, nama };
   }
 
@@ -142,7 +143,7 @@
         <td class="r pay-act"><button class="sm" data-bv="${esc(d.id)}">Lihat</button> <button class="sm dan" data-bd="${esc(d.id)}">Hapus</button></td></tr>`).join('')}</table>` : '<div class="mut">Belum ada bukti. Unggah foto nota, bukti transfer, atau PDF.</div>'}
       <div class="f" style="margin-top:8px"><div><label>Jenis bukti</label><select id="bk-kat">${KAT[tipe].map(k => `<option>${esc(k)}</option>`).join('')}</select></div>
       <div><label>Catatan (opsional)</label><input id="bk-ket" maxlength="150" placeholder="mis. nomor referensi bank"></div>
-      <div class="full"><label>File (foto atau PDF, maks. 4 MB)</label><input type="file" id="bk-file" accept="image/*,application/pdf"></div>
+      <div class="full"><label>File (foto atau PDF, maks. 10 MB)</label><input type="file" id="bk-file" accept="image/*,application/pdf"></div>
       <div class="full"><button class="pri" id="bk-up" type="button">Unggah bukti</button> <span class="mut" id="bk-msg"></span></div></div></div>`;
   }
   let bz = false;
@@ -154,7 +155,7 @@
       if (bz) return; const fl = $('#bk-file').files[0]; if (!fl) return toast('Pilih file dulu', true);
       bz = true; $('#bk-up').disabled = true; msg('Mengunggah…');
       try { await unggah(tipe, ref, fl, $('#bk-kat').value, $('#bk-ket').value.trim()); toast('Bukti tersimpan'); bz = false; again(); }
-      catch (e) { bz = false; toast(e.message || String(e), true); $('#bk-up').disabled = false; msg(''); }
+      catch (e) { bz = false; toast(e.message || String(e), true); $('#bk-up').disabled = false; msg('Gagal: ' + (e.message || e)); }
     };
     $$('[data-bv]', root).forEach(b => b.onclick = async () => {
       const d = S.Dokumen.find(x => x.id === b.dataset.bv); if (!d || bz) return;
