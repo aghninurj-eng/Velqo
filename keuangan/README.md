@@ -198,3 +198,11 @@ Tombol Simpan sekarang hanya menerima satu klik sampai prosesnya selesai, jadi k
 ## Histori Kas & Bank semua rekening
 
 Halaman **Kas & Bank** kini menampilkan histori transaksi **seluruh rekening** (dengan kolom Rekening). Klik kartu satu rekening untuk menyaring hanya rekening itu; klik lagi (atau kartu "Semua rekening") untuk kembali ke semua. Kartu saldo hanya memuat rekening yang bersaldo (rekening yang sedang dipilih tetap tampil). Filter tanggal, pencarian (termasuk nama rekening), dan Unduh Excel mengikuti tampilan yang aktif. Kolom saldo pada mode semua rekening adalah saldo rekening di baris tersebut.
+
+## Memuat data lebih cepat (Code.gs v11)
+
+- **Tampil dari data tersimpan:** saat Web App terhubung ke Spreadsheet, halaman langsung tampil dari data terakhir yang tersimpan di peramban, lalu data terbaru diambil di latar dan menggantikannya (indikator "Memperbarui data…" di pojok atas). Menyimpan transaksi selalu menunggu pembaruan itu selesai dulu, supaya nomor dan saldo dihitung dari data terbaru.
+- **Cache di Apps Script:** hasil `action=all` disimpan 10 menit di CacheService dan dibuang otomatis setiap ada penulisan (tambah, ubah, hapus, unggah bukti). Bila ukuran data terlalu besar untuk cache, otomatis dilewati.
+- **Log tidak ikut dimuat:** sheet Log hanya ditulis, tidak dibaca halaman, jadi tidak dikirim lagi (tetap bisa dilihat di Spreadsheet).
+- **Edit langsung di Spreadsheet:** cache server bisa tertinggal sampai 10 menit. Di **Pengaturan → Segarkan data dari Spreadsheet** untuk memaksa baca ulang. Tombol **Hapus data tersimpan** membersihkan simpanan di peramban (penting di komputer bersama).
+- Deploy `Code.gs` terbaru: Deploy → Manage deployments → ikon pensil → Version: New version.
