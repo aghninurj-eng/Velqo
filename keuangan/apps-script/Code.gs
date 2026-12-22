@@ -256,7 +256,7 @@ function cachePut_(str) {
 function cacheDrop_() { try { CacheService.getScriptCache().remove('all_meta'); } catch (err) { /* abaikan */ } }
 
 // Naikkan angka ini setiap Code.gs diubah; halaman Keuangan memakainya untuk mendiagnosis deployment yang belum diperbarui.
-const VERSI = 10;
+const VERSI = 11;
 
 function token_() {
   const p = PropertiesService.getScriptProperties().getProperty('TOKEN');
