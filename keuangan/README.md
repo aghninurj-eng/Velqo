@@ -206,3 +206,7 @@ Halaman **Kas & Bank** kini menampilkan histori transaksi **seluruh rekening** (
 - **Log tidak ikut dimuat:** sheet Log hanya ditulis, tidak dibaca halaman, jadi tidak dikirim lagi (tetap bisa dilihat di Spreadsheet).
 - **Edit langsung di Spreadsheet:** cache server bisa tertinggal sampai 10 menit. Di **Pengaturan → Segarkan data dari Spreadsheet** untuk memaksa baca ulang. Tombol **Hapus data tersimpan** membersihkan simpanan di peramban (penting di komputer bersama).
 - Deploy `Code.gs` terbaru: Deploy → Manage deployments → ikon pensil → Version: New version.
+
+## Diskon platform pada impor marketplace
+
+Bila file pesanan punya kolom diskon platform (TikTok: **SKU Platform Discount**; Shopee: "Diskon dari Shopee"), kolom itu dikenali otomatis. Diskon platform ditanggung marketplace dan ikut dicairkan ke seller, jadi **penjualan = harga setelah diskon + diskon platform** (yang dikurangkan hanya diskon dari penjual / *SKU Seller Discount*). Contoh: harga 225.000, diskon platform 25.606, diskon penjual 42.100, pembeli bayar 157.294, penjualan tercatat 182.900. Di langkah Pengaturan ada kotak centang untuk mematikan ini (penjualan = nilai yang dibayar pembeli). Deteksi pesanan sampel memakai nilai yang dibayar pembeli, bukan nilai setelah penambahan ini.
