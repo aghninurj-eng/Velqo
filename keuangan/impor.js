@@ -31,7 +31,8 @@
     { k: 'nama', l: 'Nama produk (opsional)', syn: ['namaproduk', 'productname', 'itemname', 'namabarang'] },
     { k: 'qty', l: 'Jumlah', req: true, syn: ['jumlah', 'quantity', 'qty', 'kuantitas', 'jumlahbarang'] },
     { k: 'harga', l: 'Harga satuan (setelah diskon)', syn: ['hargasetelahdiskon', 'hargasatuan', 'skuunitpriceafterdiscount', 'unitprice', 'harga', 'price'] },
-    { k: 'subtotal', l: 'Subtotal baris setelah diskon (opsional, diutamakan bila ada)', syn: ['skusubtotalafterdiscount', 'subtotalafterdiscount', 'subtotalsetelahdiskon'] }
+    { k: 'subtotal', l: 'Subtotal baris setelah diskon (opsional, diutamakan bila ada)', syn: ['skusubtotalafterdiscount', 'subtotalafterdiscount', 'subtotalsetelahdiskon'] },
+    { k: 'pdisc', l: 'Diskon platform / marketplace (opsional, ditanggung marketplace, tidak mengurangi penjualan)', syn: ['skuplatformdiscount', 'platformdiscount', 'diskonplatform', 'diskondarishopee', 'diskonshopee', 'diskonmarketplace'] }
   ];
 
   /* ---------- Pembaca file ---------- */
@@ -237,7 +238,7 @@
   function compute() {
     const m = imp.map, data = imp.data, label = mpLabel();
     const get = (r, k) => m[k] >= 0 ? String(r[m[k]] == null ? '' : r[m[k]]).trim() : '';
-    const res = { orders: [], counts: { ok: 0, dup: 0, sku: 0, stok: 0, err: 0, tgl: 0, smp: 0 }, skippedStatus: new Map(), skuIssues: new Map(), statuses: new Map(), miss: [], totalOk: 0, dateAmbig: false };
+    const res = { orders: [], counts: { ok: 0, dup: 0, sku: 0, stok: 0, err: 0, tgl: 0, smp: 0 }, skippedStatus: new Map(), skuIssues: new Map(), statuses: new Map(), miss: [], totalOk: 0, pdTotal: 0, pdN: 0, dateAmbig: false };
     FIELDS.forEach(f => { if (f.req && m[f.k] < 0) res.miss.push(f.l); });
     if (m.harga < 0 && m.subtotal < 0) res.miss.push('Harga satuan atau Subtotal baris');
     if (res.miss.length) return res;
@@ -258,19 +259,23 @@
     groups.forEach((g, no) => {
       const st0 = get(g[0], 'status') || NO_STATUS;
       if (!imp.statusOn[st0]) { res.skippedStatus.set(st0, (res.skippedStatus.get(st0) || 0) + 1); return; }
-      const o = { no, status: st0, resi: g.map(r => get(r, 'resi')).find(x => x && x !== '-') || '', pembeli: get(g[0], 'pembeli').replace(/ · /g, ' '), tanggal: parseDateStr(get(g[0], 'tanggal'), order), items: [], total: 0, state: 'ok', msg: '' };
+      const o = { no, status: st0, resi: g.map(r => get(r, 'resi')).find(x => x && x !== '-') || '', pembeli: get(g[0], 'pembeli').replace(/ · /g, ' '), tanggal: parseDateStr(get(g[0], 'tanggal'), order), items: [], total: 0, bayar: 0, pd: 0, state: 'ok', msg: '' };
       res.orders.push(o);
       let bad = '';
       for (const r of g) {
         const sku = get(r, 'sku') || get(r, 'sku2'), qty = parseAmt(get(r, 'qty'));
         const sub = m.subtotal >= 0 ? parseAmt(get(r, 'subtotal')) : NaN, hrg = m.harga >= 0 ? parseAmt(get(r, 'harga')) : NaN;
         if (!(qty > 0)) { bad = bad || 'Jumlah tidak valid'; continue; }
-        const line = !isNaN(sub) ? Math.round(sub) : !isNaN(hrg) ? Math.round(qty * hrg) : NaN;
-        if (isNaN(line) || line < 0) { bad = bad || 'Harga tidak terbaca'; continue; }
+        const bayar = !isNaN(sub) ? Math.round(sub) : !isNaN(hrg) ? Math.round(qty * hrg) : NaN;
+        if (isNaN(bayar) || bayar < 0) { bad = bad || 'Harga tidak terbaca'; continue; }
         // Barang gratis/hadiah (tanpa SKU, nilai Rp 0) tidak dicatat: tidak ada pendapatan dan tidak ada stok yang bisa dicocokkan.
-        if (!sku && line === 0) { o.gift = (o.gift || 0) + 1; continue; }
+        if (!sku && bayar === 0) { o.gift = (o.gift || 0) + 1; continue; }
+        // Diskon platform ditanggung marketplace (dibayarkan ke seller saat pencairan): penjualan = harga setelah diskon + diskon platform,
+        // yaitu hanya dikurangi diskon dari penjual. Kolom "setelah diskon" di file sudah memotong keduanya.
+        const pd = imp.pdisc && m.pdisc >= 0 ? Math.max(0, Math.round(parseAmt(get(r, 'pdisc')) || 0)) : 0;
+        const line = bayar + pd;
         o.items.push({ sku, nama: get(r, 'nama'), qty: rq(qty), line, harga: line / qty });
-        o.total += line;
+        o.total += line; o.bayar += bayar; o.pd += pd;
       }
       if (SCI.test(no)) { o.state = 'err'; o.msg = 'Nomor pesanan rusak (' + no + '): Excel memotong digit ID yang panjang. Ekspor ulang sebagai CSV, atau ubah format kolom nomor pesanan menjadi Teks.'; res.counts.err++; res.sci = true; return; }
       if (keys.has(label + ' #' + no)) { o.state = 'dup'; res.counts.dup++; return; }
@@ -292,13 +297,13 @@
     cand.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.no.localeCompare(b.no));
     for (const o of cand) {
       // Sampel/affiliate: nilai barang di bawah batas (atau ditandai manual) dicatat sebagai beban sampel, bukan penjualan.
-      o.sampel = !!(imp.matchStock && (o.no in imp.force ? imp.force[o.no] : imp.sampelOn && o.total <= imp.sampelMax));
+      o.sampel = !!(imp.matchStock && (o.no in imp.force ? imp.force[o.no] : imp.sampelOn && o.bayar <= imp.sampelMax));
       const base = { jenis: 'penjualan', tanggal: o.tanggal, jatuh_tempo: addDays(o.tanggal, imp.days), pihak: label, keterangan: label + ' #' + o.no + (o.pembeli ? ' · ' + o.pembeli : '') + (o.resi ? ' · Resi ' + o.resi : ''), ppn: false };
       try {
         const b = buildFaktur(imp.matchStock
           ? { ...base, sampel: o.sampel, akunSampel: imp.akunOrder[o.no] || imp.sampelAkun, items: o.items.flatMap(i => i.parts || [{ produk_id: i.pid, qty: i.qty, harga: i.harga, subtotal: i.line }]) }
           : { ...base, akun: AK.penjualan, subtotal: o.total }, ctx);
-        o.bundle = b.rows; o.nomor = b.f.nomor; res.counts.ok++; res.totalOk += b.f.total; if (o.sampel) res.counts.smp++;
+        o.bundle = b.rows; o.nomor = b.f.nomor; res.counts.ok++; res.totalOk += b.f.total; if (!o.sampel && o.pd) { res.pdTotal += o.pd; res.pdN++; } if (o.sampel) res.counts.smp++;
       } catch (e) {
         o.state = /tidak cukup/.test(e.message) ? 'stok' : 'err'; o.msg = e.message; res.counts[o.state]++;
       }
@@ -368,6 +373,8 @@
           ${imp.matchStock ? `<div class="full chk"><input type="checkbox" id="impsmp" ${imp.sampelOn ? 'checked' : ''}><label for="impsmp" style="margin:0;font-size:14px;color:var(--ink)">Pesanan bernilai barang sampai Rp <input type="number" id="impsmpmax" min="0" step="any" value="${imp.sampelMax}" style="width:110px;display:inline-block;padding:2px 6px"> dicatat sebagai <b>sampel / affiliate</b> (bukan penjualan)</label></div>
           <div class="full"><label>Bebankan sampel ke akun</label>${sel('sakun', window.akunSampelOpts(), imp.sampelAkun, 'id="impsak"')}</div>
           <div class="full mut" style="font-size:12px">Untuk pesanan yang barangnya dikirim gratis dan pembeli hanya membayar ongkir. Modal barang dicatat sebagai beban pada akun yang dipilih (bukan HPP); akun bisa diganti per pesanan di pratinjau. Pesanan yang tidak terdeteksi bisa ditandai sendiri di pratinjau (kotak "Sampel").</div>` : ''}
+          ${imp.map.pdisc >= 0 ? `<div class="full chk"><input type="checkbox" id="imppd" ${imp.pdisc ? 'checked' : ''}><label for="imppd" style="margin:0;font-size:14px;color:var(--ink)">Diskon platform ditanggung marketplace: <b>tidak mengurangi penjualan</b> (hanya diskon dari penjual yang dikurangkan)</label></div>
+          <div class="full mut" style="font-size:12px">${imp.pdisc ? (res.pdN ? 'Penjualan ditambah kembali ' + rp(res.pdTotal) + ' diskon platform pada ' + res.pdN + ' pesanan, dibandingkan nilai yang dibayar pembeli. Selisih ini ikut cair dari marketplace.' : 'Tidak ada diskon platform pada pesanan yang akan diimpor.') : 'Dimatikan: penjualan = nilai yang dibayar pembeli (sudah dipotong diskon platform).'}</div>` : ''}
           ${Store.invReady ? '' : '<div class="full mut">Fitur persediaan belum aktif di Spreadsheet (Code.gs lama), jadi hanya pendapatan yang dicatat.</div>'}</div>
         ${res.dateAmbig ? '<div class="note" style="margin-top:10px">Format tanggal di file ambigu (semua tanggal bisa dibaca hari/bulan atau bulan/hari). Diasumsikan Hari/Bulan/Tahun, periksa kolom tanggal di pratinjau atau ubah formatnya di atas.</div>' : ''}`;
         if (imp.matchStock) h += bdlHtml();
@@ -410,6 +417,7 @@
     if (!imp.all) return;
     $('#imphdr').onchange = e => { imp.hdr = Math.max(0, Math.min(imp.all.length - 1, (parseInt(e.target.value) || 1) - 1)); applyHeader(); draw(); };
     $$('[data-map]').forEach(el => el.onchange = () => { imp.map[el.dataset.map] = parseInt(el.value); draw(); });
+    if ($('#imppd')) $('#imppd').onchange = e => { imp.pdisc = e.target.checked; draw(); };
     if ($('#impsmp')) $('#impsmp').onchange = e => { imp.sampelOn = e.target.checked; draw(); };
     if ($('#impsmpmax')) $('#impsmpmax').onchange = e => { imp.sampelMax = Math.max(0, parseAmt(e.target.value) || 0); draw(); };
     if ($('#impsak')) $('#impsak').onchange = e => { imp.sampelAkun = e.target.value; window.akunSampelSimpan(e.target.value); draw(); };
@@ -490,7 +498,7 @@
   }
 
   function imporModal() {
-    imp = { mp: 'shopee', custom: '', file: '', all: null, headers: [], data: [], hdr: 0, map: {}, statusOn: {}, days: 14, dateFmt: 'auto', matchStock: Store.invReady && S.Produk.length > 0, sampelOn: true, sampelMax: 0, force: {}, akunOrder: {}, sampelAkun: window.akunSampelDef ? window.akunSampelDef() : '5750', err: '', res: null };
+    imp = { mp: 'shopee', custom: '', file: '', all: null, headers: [], data: [], hdr: 0, map: {}, statusOn: {}, days: 14, dateFmt: 'auto', matchStock: Store.invReady && S.Produk.length > 0, sampelOn: true, sampelMax: 0, pdisc: true, force: {}, akunOrder: {}, sampelAkun: window.akunSampelDef ? window.akunSampelDef() : '5750', err: '', res: null };
     draw();
   }
 
