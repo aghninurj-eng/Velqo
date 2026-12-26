@@ -64,6 +64,36 @@
     return { pend: jp, hpp: jh, kotor, beban: jh + jo, opr: jo, laba };
   }
 
+  // Arus kas metode tidak langsung (lihat arusKas di keuangan.js). Total berupa rumus.
+  function sheetArusKas(wb, from, to) {
+    const sh = wb.sheet('Arus Kas', { cols: [58, 20] }), r = arusKas(from, to);
+    sh.row([{ v: 'LAPORAN ARUS KAS', s: sty.title, span: 2 }], { h: 24 });
+    sh.row([{ v: namaUsaha(), s: sty.subb, span: 2 }]);
+    sh.blank();
+    sh.row([{ v: 'Deskripsi', s: sty.head }, { v: periodeLabel(from, to), s: sty.headR }]);
+    const sec = t => sh.row([{ v: t, s: sty.sect, span: 2 }]), item = x => sh.row([{ v: x.nama, s: sty.item }, { v: x.s, s: sty.num }]);
+    const sub = t => sh.row([{ v: t, s: { ...sty.item, i: true, color: MUTED } }, { v: '', s: sty.num }]);
+    const tot = (t, f, v) => sh.row([{ v: t, s: sty.tot }, { f, v, s: sty.totN }]);
+    sec('Arus kas dari aktivitas operasi');
+    const first = sh.n + 1; item({ nama: r.laba >= 0 ? 'Laba bersih' : 'Rugi bersih', s: r.laba });
+    if (r.nonkas.length) { sub('Penyesuaian beban non-kas'); r.nonkas.forEach(item); }
+    if (r.modal.length) { sub('Perubahan aset dan kewajiban operasional'); r.modal.forEach(item); }
+    const no = tot('Kas bersih dari aktivitas operasi', `SUM(B${first}:B${sh.n})`, r.opr);
+    sh.blank(); sec('Arus kas dari aktivitas investasi');
+    const i1 = sh.n + 1; if (r.inv.length) r.inv.forEach(item); else sh.row([{ v: 'Tidak ada', s: { ...sty.item, i: true, color: MUTED } }, { v: 0, s: sty.num }]);
+    const ni = tot('Kas bersih dari aktivitas investasi', `SUM(B${i1}:B${sh.n})`, r.jinv);
+    sh.blank(); sec('Arus kas dari aktivitas pendanaan');
+    const d1 = sh.n + 1; if (r.dan.length) r.dan.forEach(item); else sh.row([{ v: 'Tidak ada', s: { ...sty.item, i: true, color: MUTED } }, { v: 0, s: sty.num }]);
+    const nd = tot('Kas bersih dari aktivitas pendanaan', `SUM(B${d1}:B${sh.n})`, r.jdan);
+    sh.blank();
+    const nb = sh.row([{ v: 'KENAIKAN (PENURUNAN) KAS BERSIH', s: sty.grand }, { f: `B${no}+B${ni}+B${nd}`, v: r.bersih, s: sty.grandN }]);
+    const na = sh.row([{ v: 'Kas & bank awal periode', s: sty.item }, { v: r.awal, s: sty.num }]);
+    sh.row([{ v: 'KAS & BANK AKHIR PERIODE', s: sty.grand }, { f: `B${nb}+B${na}`, v: r.awal + r.bersih, s: sty.grandN }]);
+    sh.blank();
+    sh.row([{ v: 'Selisih terhadap saldo Kas & Bank di Neraca (harus 0)', s: sty.note }, { v: r.selisih, s: { nf: 'rp', i: true, color: MUTED } }]);
+    return r;
+  }
+
   function sheetNeraca(wb, to) {
     const sh = wb.sheet('Neraca', { cols: [12, 46, 20] }), m = sums(null, to);
     const A = byTipe('Aset', m), K = byTipe('Kewajiban', m), E = byTipe('Ekuitas', m), lr = labaRugi(null, to);
@@ -129,19 +159,22 @@
     if (!n) sh.row([{ v: 'Tidak ada transaksi pada periode ini.', s: sty.note, span: 6 }]);
   }
 
-  const LAP = [['semua', 'Semua laporan keuangan (satu file, semua lembar)'], ['labarugi', 'Laba Rugi saja'], ['neraca', 'Neraca saja'], ['saldo', 'Neraca Saldo saja'], ['bukubesar', 'Buku Besar saja']];
-  const NAMA = { labarugi: 'Laba-Rugi', neraca: 'Neraca', saldo: 'Neraca-Saldo', bukubesar: 'Buku-Besar', semua: 'Laporan' };
+  const LAP = [['semua', 'Semua laporan keuangan (satu file, semua lembar)'], ['labarugi', 'Laba Rugi saja'], ['neraca', 'Neraca saja'], ['aruskas', 'Arus Kas saja'], ['saldo', 'Neraca Saldo saja'], ['bukubesar', 'Buku Besar saja']];
+  const NAMA = { labarugi: 'Laba-Rugi', neraca: 'Neraca', aruskas: 'Arus-Kas', saldo: 'Neraca-Saldo', bukubesar: 'Buku-Besar', semua: 'Laporan' };
 
   function bangun(mode, from, to) {
     const wb = new VelqoXlsx.Book(), semua = mode === 'semua';
     let lr, nr;
     if (semua) {
       const sum0 = wb.sheet('Ringkasan', { cols: [34, 22] });
-      lr = sheetLabaRugi(wb, from, to); nr = sheetNeraca(wb, to); sheetSaldo(wb, to); sheetBukuBesar(wb, from, to);
+      lr = sheetLabaRugi(wb, from, to); nr = sheetNeraca(wb, to); const ak = sheetArusKas(wb, from, to); sheetSaldo(wb, to); sheetBukuBesar(wb, from, to);
       header(sum0, 2, 'Ringkasan Keuangan', 'Laba rugi ' + fmtTgl(from) + ' s/d ' + fmtTgl(to) + ' · Neraca per ' + fmtTgl(to));
       sum0.row([{ v: 'Laba Rugi', s: sty.head }, { v: 'Rp', s: sty.headR }]);
       [['Pendapatan', lr.pend], ['Beban Pokok Penjualan', lr.hpp], ['Laba Kotor', lr.kotor], ['Beban Operasional', lr.opr]].forEach(([t, v]) => sum0.row([{ v: t, s: sty.item }, { v, s: sty.num }]));
       sum0.row([{ v: lr.laba >= 0 ? 'Laba Bersih' : 'Rugi Bersih', s: sty.grand }, { v: lr.laba, s: sty.grandN }]);
+      sum0.blank(); sum0.row([{ v: 'Arus Kas', s: sty.head }, { v: 'Rp', s: sty.headR }]);
+      [['Kas bersih dari operasi', ak.opr], ['Kas bersih dari investasi', ak.jinv], ['Kas bersih dari pendanaan', ak.jdan]].forEach(([t, v]) => sum0.row([{ v: t, s: sty.item }, { v, s: sty.num }]));
+      sum0.row([{ v: 'Kenaikan (penurunan) kas bersih', s: sty.grand }, { v: ak.bersih, s: sty.grandN }]);
       sum0.blank(); sum0.row([{ v: 'Neraca', s: sty.head }, { v: 'Rp', s: sty.headR }]);
       [['Total Aset', nr.aset], ['Total Kewajiban', nr.kew], ['Total Ekuitas', nr.eku]].forEach(([t, v]) => sum0.row([{ v: t, s: sty.item }, { v, s: sty.num }]));
       const kas = S.Akun.filter(a => a.kategori === 'Kas & Bank'), m = sums(null, to), kasTot = kas.reduce((x, a) => x + saldo(a, m), 0);
@@ -149,6 +182,7 @@
       kas.sort((x, y) => x.kode.localeCompare(y.kode)).forEach(a => sum0.row([{ v: a.kode + ' · ' + a.nama, s: sty.item }, { v: Math.round(saldo(a, m)), s: sty.num }]));
       sum0.row([{ v: 'Total kas dan bank', s: sty.grand }, { v: Math.round(kasTot), s: sty.grandN }]);
     } else if (mode === 'labarugi') sheetLabaRugi(wb, from, to);
+    else if (mode === 'aruskas') sheetArusKas(wb, from, to);
     else if (mode === 'neraca') sheetNeraca(wb, to);
     else if (mode === 'saldo') sheetSaldo(wb, to);
     else sheetBukuBesar(wb, from, to);

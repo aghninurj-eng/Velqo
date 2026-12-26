@@ -249,6 +249,35 @@ function saldo(akun, m) {
   return DEBIT_NORMAL[akun.tipe] ? o.d - o.k : o.k - o.d;
 }
 const byTipe = (t, m) => S.Akun.filter(a => a.tipe === t).sort((a, b) => a.kode.localeCompare(b.kode)).map(a => ({ a, s: saldo(a, m) }));
+/* Laporan Arus Kas (metode tidak langsung), dihitung dari selisih saldo neraca antara awal dan akhir periode.
+   Operasi = laba bersih + beban non-kas (penyusutan) + perubahan aset/kewajiban lancar; Investasi = aset tetap;
+   Pendanaan = ekuitas (modal, prive) dan kewajiban jangka panjang/pinjaman. Totalnya selalu cocok dengan perubahan saldo Kas & Bank. */
+const hariSebelum = d => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+const isKas = a => a.tipe === 'Aset' && a.kategori === 'Kas & Bank';
+const isAkum = a => a.tipe === 'Aset' && /akumulasi/i.test(a.kategori + ' ' + a.nama);
+const isDanaPanjang = a => a.tipe === 'Kewajiban' && /panjang|pinjaman|pembiayaan|leasing|kredit/i.test(a.kategori + ' ' + a.nama);
+const arusKas = (from, to) => {
+  const m0 = sums(null, hariSebelum(from)), m1 = sums(null, to), R = Math.round, lr = labaRugi(from, to);
+  const d = a => saldo(a, m1) - saldo(a, m0), akun = S.Akun.slice().sort((x, y) => x.kode.localeCompare(y.kode));
+  const out = { laba: R(lr.laba), nonkas: [], modal: [], inv: [], dan: [] };
+  akun.forEach(a => {
+    if (isKas(a) || a.tipe === 'Pendapatan' || a.tipe === 'Beban') return;
+    const v = R(a.tipe === 'Aset' ? -d(a) : d(a)); if (!v) return;       // kenaikan aset = kas keluar; kenaikan kewajiban/ekuitas = kas masuk
+    if (isAkum(a)) out.nonkas.push({ nama: 'Penyusutan (' + a.nama + ')', s: v });
+    else if (a.tipe === 'Aset' && a.kategori === 'Aset Tetap') out.inv.push({ nama: (v < 0 ? 'Perolehan ' : 'Pelepasan ') + a.nama, s: v });
+    else if (a.tipe === 'Ekuitas') out.dan.push({ nama: (v < 0 ? 'Penarikan / pengurangan ' : 'Tambahan ') + a.nama, s: v });
+    else if (isDanaPanjang(a)) out.dan.push({ nama: (v < 0 ? 'Pembayaran ' : 'Penerimaan ') + a.nama, s: v });
+    else out.modal.push({ nama: (a.tipe === 'Aset' ? (v < 0 ? 'Kenaikan ' : 'Penurunan ') : (v > 0 ? 'Kenaikan ' : 'Penurunan ')) + a.nama, s: v });
+  });
+  const sm = l => l.reduce((x, y) => x + y.s, 0);
+  out.opr = out.laba + sm(out.nonkas) + sm(out.modal); out.jinv = sm(out.inv); out.jdan = sm(out.dan);
+  out.bersih = out.opr + out.jinv + out.jdan;
+  const kas = akun.filter(isKas);
+  out.awal = R(kas.reduce((x, a) => x + saldo(a, m0), 0)); out.akhir = R(kas.reduce((x, a) => x + saldo(a, m1), 0));
+  out.selisih = out.awal + out.bersih - out.akhir; // harus 0
+  return out;
+};
+
 const KODE_RETUR = '4150';
 const isHpp = a => a.kode === AK.pembelian || a.kategori === 'HPP';
 const isDiskon = a => a.tipe === 'Pendapatan' && /diskon/i.test(a.nama);
@@ -957,7 +986,7 @@ function jurnalForm(ed) {
 }
 
 function pLaporan() {
-  const tabs = [['labarugi', 'Laba Rugi'], ['neraca', 'Neraca'], ['saldo', 'Neraca Saldo'], ['bukubesar', 'Buku Besar']];
+  const tabs = [['labarugi', 'Laba Rugi'], ['neraca', 'Neraca'], ['saldo', 'Neraca Saldo'], ['aruskas', 'Arus Kas'], ['bukubesar', 'Buku Besar']];
   const needFrom = st.tab !== 'neraca' && st.tab !== 'saldo';
   let body = '';
   if (st.tab === 'labarugi') {
@@ -969,6 +998,19 @@ function pLaporan() {
       ${tt('Laba Kotor', r.kotor, r.kotor < 0 ? 'bad' : '')}
       ${hd('Beban Operasional')}${r.opr.map(ln).join('')}${tt('Jumlah Beban Operasional', r.jo)}
       ${tt(r.laba >= 0 ? 'Laba Bersih' : 'Rugi Bersih', r.laba, r.laba < 0 ? 'bad' : 'ok')}</table>`;
+  } else if (st.tab === 'aruskas') {
+    const r = arusKas(st.from, st.to), ln = x => `<tr><td style="padding-left:22px">${esc(x.nama)}</td><td class="r">${rp(x.s)}</td></tr>`, hd = t => `<tr class="h"><td colspan="2">${t}</td></tr>`,
+      tt = (t, v, c) => `<tr class="t"><td>${t}</td><td class="r ${c || ''}">${rp(v)}</td></tr>`, nol = '<tr><td style="padding-left:22px" class="mut">Tidak ada</td><td></td></tr>';
+    body = `<table id="rep"><tr><th colspan="2">Laporan Arus Kas ${esc(namaUsaha())} · ${periodeLabel(st.from, st.to)}</th></tr>
+      ${hd('Arus kas dari aktivitas operasi')}<tr><td style="padding-left:22px">${r.laba >= 0 ? 'Laba bersih' : 'Rugi bersih'}</td><td class="r">${rp(r.laba)}</td></tr>
+      ${r.nonkas.length ? '<tr><td colspan="2" class="mut" style="padding-left:22px;font-size:12px">Penyesuaian beban non-kas</td></tr>' + r.nonkas.map(ln).join('') : ''}
+      ${r.modal.length ? '<tr><td colspan="2" class="mut" style="padding-left:22px;font-size:12px">Perubahan aset dan kewajiban operasional</td></tr>' + r.modal.map(ln).join('') : ''}
+      ${tt('Kas bersih dari aktivitas operasi', r.opr)}
+      ${hd('Arus kas dari aktivitas investasi')}${r.inv.length ? r.inv.map(ln).join('') : nol}${tt('Kas bersih dari aktivitas investasi', r.jinv)}
+      ${hd('Arus kas dari aktivitas pendanaan')}${r.dan.length ? r.dan.map(ln).join('') : nol}${tt('Kas bersih dari aktivitas pendanaan', r.jdan)}
+      ${tt('Kenaikan (penurunan) kas bersih', r.bersih, r.bersih < 0 ? 'bad' : '')}
+      <tr><td>Kas &amp; bank awal periode</td><td class="r">${rp(r.awal)}</td></tr>${tt('Kas &amp; bank akhir periode', r.akhir)}</table>
+    <p class="${r.selisih === 0 ? 'ok' : 'bad'}">${r.selisih === 0 ? '✓ Cocok dengan saldo Kas &amp; Bank di Neraca' : '✗ Selisih ' + rp(r.selisih) + ' terhadap saldo Kas &amp; Bank, periksa jurnal manual atau akun yang kategorinya belum sesuai'}</p>`;
   } else if (st.tab === 'neraca') {
     const m = sums(null, st.to), A = byTipe('Aset', m), K = byTipe('Kewajiban', m), E = byTipe('Ekuitas', m), lr = labaRugi(null, st.to);
     const ta = A.reduce((x, r) => x + r.s, 0), tk = K.reduce((x, r) => x + r.s, 0), te = E.reduce((x, r) => x + r.s, 0) + lr.laba;
