@@ -210,3 +210,12 @@ Halaman **Kas & Bank** kini menampilkan histori transaksi **seluruh rekening** (
 ## Diskon platform pada impor marketplace
 
 Bila file pesanan punya kolom diskon platform (TikTok: **SKU Platform Discount**; Shopee: "Diskon dari Shopee"), kolom itu dikenali otomatis. Diskon platform ditanggung marketplace dan ikut dicairkan ke seller, jadi **penjualan = harga setelah diskon + diskon platform** (yang dikurangkan hanya diskon dari penjual / *SKU Seller Discount*). Contoh: harga 225.000, diskon platform 25.606, diskon penjual 42.100, pembeli bayar 157.294, penjualan tercatat 182.900. Di langkah Pengaturan ada kotak centang untuk mematikan ini (penjualan = nilai yang dibayar pembeli). Deteksi pesanan sampel memakai nilai yang dibayar pembeli, bukan nilai setelah penambahan ini.
+
+## Laporan Arus Kas
+
+Tab **Laporan → Arus Kas** (juga di Excel, lembar "Arus Kas", dan pilihan "Arus Kas saja" saat Unduh Excel) memakai **metode tidak langsung**, dihitung dari selisih saldo neraca awal dan akhir periode:
+
+- **Operasi:** laba bersih + penyusutan (akun Akumulasi) + perubahan aset lancar (piutang, persediaan, pajak, dll) dan kewajiban lancar (hutang usaha, PPN, hutang gaji, dll).
+- **Investasi:** perubahan akun kategori *Aset Tetap* (perolehan = negatif).
+- **Pendanaan:** perubahan akun Ekuitas (setoran modal, prive) dan kewajiban yang namanya/kategorinya mengandung "panjang", "pinjaman", "pembiayaan", "leasing" atau "kredit".
+- Kas & bank awal + kenaikan kas bersih = kas & bank akhir; ada penanda ✓ bila cocok dengan saldo Neraca. Bila tidak cocok, penyebabnya biasanya akun yang kategorinya salah (mis. akun kas yang bukan kategori "Kas & Bank").
