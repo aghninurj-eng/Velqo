@@ -287,7 +287,7 @@
           const bd = bundelOf(i.sku);
           if (bd) { i.parts = pecahBundel(bd, i.qty, i.line, ctx.sm); i.pid = 'bundel'; return; }
           i.pid = resolveSku(i.sku);
-          if (!i.pid) { miss.push(i.sku || '(SKU kosong)'); if (i.sku) { const k = i.sku.toLowerCase(), e = res.skuIssues.get(k) || { sku: i.sku, nama: i.nama, n: 0 }; e.n++; res.skuIssues.set(k, e); } }
+          if (!i.pid) { miss.push(i.sku || '(SKU kosong)'); if (i.sku) { const k = i.sku.toLowerCase(), e = res.skuIssues.get(k) || { sku: i.sku, nama: i.nama, n: 0, q: 0, tgl: '' }; e.n++; e.q = rq(e.q + i.qty); if (o.tanggal && (!e.tgl || o.tanggal < e.tgl)) e.tgl = o.tanggal; res.skuIssues.set(k, e); } }
         });
         if (miss.length) { o.state = 'sku'; o.msg = 'SKU belum cocok: ' + [...new Set(miss)].join(', '); res.counts.sku++; return; }
       }
@@ -316,6 +316,40 @@
   const RANK = { err: 0, tgl: 0, stok: 1, sku: 2, dup: 3, ok: 4 };
 
   const popts = () => [['', '— pilih produk —'], ...S.Produk.slice().sort((a, b) => String(a.kode).localeCompare(String(b.kode))).map(p => [p.id, p.kode + ' · ' + p.nama])];
+  // Buat produk baru dari SKU yang belum cocok, langsung dengan stok awal dan modal per unit (penyesuaian stok masuk)
+  function npHtml() {
+    const d = imp.newp; if (!d) return '';
+    return `<div class="panel" style="margin-top:10px" id="npsec"><h3 style="margin:0 0 6px">Produk baru untuk SKU ${esc(d.sku)}</h3>
+      <div class="f"><div><label>Kode (SKU)</label><input id="npkode" value="${esc(d.sku)}"></div><div><label>Nama produk</label><input id="npnama" value="${esc(d.nama)}"></div>
+      <div><label>Satuan</label><input id="npsat" value="${esc(d.satuan)}"></div>
+      <div><label>Stok awal (jumlah)</label><input id="npqty" inputmode="decimal" value="${esc(d.qty)}" placeholder="0"></div>
+      <div><label>Modal per unit (Rp)</label><input id="npharga" inputmode="decimal" value="${esc(d.harga)}" placeholder="wajib bila stok awal diisi"></div>
+      <div><label>Tanggal stok awal</label><input type="date" id="nptgl" value="${esc(d.tanggal)}"></div>
+      <div class="full"><label>Dibukukan sebagai (akun lawan persediaan)</label>${sel('npakun', akunOpts(), d.akun, 'id="npakun"')}</div></div>
+      <p class="mut" style="margin:6px 0 0;font-size:12px">Jumlah sudah diisi sesuai kebutuhan pesanan di file. Tanggal diset sehari sebelum pesanan tertua supaya stok cukup. Kosongkan stok awal bila stok akan dicatat lewat Pembelian.</p>
+      <div class="bar" style="margin-top:8px"><span class="sp"></span><button type="button" id="npcancel">Batal</button><button type="button" class="pri" id="npsave">Simpan produk</button></div></div>`;
+  }
+  function npBind() {
+    const d = imp.newp; if (!d) return;
+    [['npkode', 'sku'], ['npnama', 'nama'], ['npsat', 'satuan'], ['npqty', 'qty'], ['npharga', 'harga'], ['nptgl', 'tanggal']].forEach(([id, k]) => { $('#' + id).oninput = e => { d[k] = e.target.value; }; });
+    $('#npakun').onchange = e => { d.akun = e.target.value; };
+    $('#npcancel').onclick = () => { imp.newp = null; draw(); };
+    $('#npsave').onclick = async () => {
+      const kode = d.sku.trim(), qty = rq(parseAmt(d.qty) || 0), harga = parseAmt(d.harga) || 0;
+      if (!kode || !d.nama.trim()) return toast('Kode dan nama produk wajib diisi', true);
+      if (S.Produk.some(x => String(x.kode).trim().toLowerCase() === kode.toLowerCase())) return toast('Kode ' + kode + ' sudah dipakai produk lain, pilih produk itu di kolom "Cocokkan ke"', true);
+      if (qty > 0 && !(harga > 0)) return toast('Modal per unit wajib diisi bila stok awal diisi', true);
+      if (qty > 0 && !/^\d{4}-\d{2}-\d{2}$/.test(d.tanggal)) return toast('Tanggal stok awal tidak valid', true);
+      const btn = $('#npsave'); btn.disabled = true;
+      const id = uid();
+      try {
+        await Store.append('Produk', [{ id, kode, nama: d.nama.trim(), satuan: d.satuan.trim() || 'pcs', stok_min: 0 }]);
+        if (qty > 0) await createAdj({ tanggal: d.tanggal, produk_id: id, jenis: 'masuk', qty, harga, akun_lawan: d.akun, keterangan: 'Stok awal dari impor ' + mpLabel() });
+        toast('Produk ' + kode + (qty > 0 ? ' dibuat dengan stok ' + fq(qty) : ' dibuat (stok 0)')); imp.newp = null;
+      } catch (e) { toast(e.message || String(e), true); btn.disabled = false; if (S.Produk.some(x => x.id === id)) imp.newp = null; }
+      draw();
+    };
+  }
   function bdlHtml() {
     const list = Object.entries(bdlMap()), d = imp.bdl;
     let h = `<h3 style="margin:18px 0 8px" id="bdlsec">Bundel / paket</h3><p class="mut" style="margin:0 0 8px">Untuk SKU paket (mis. 2 pcs diskon). Isi bundel dikurangkan dari stok per produk, dan harga paket dibagi ke tiap isi menurut perbandingan modal. Daftar bundel tersimpan di peramban ini.</p>`;
@@ -382,7 +416,7 @@
           const opts = [['', '— pilih produk —'], ...S.Produk.slice().sort((a, b) => String(a.kode).localeCompare(String(b.kode))).map(p => [p.id, p.kode + ' · ' + p.nama])];
           h += `<h3 style="margin:18px 0 8px">SKU yang belum ada di Persediaan</h3><p class="mut" style="margin:0 0 8px">Cocokkan ke produk yang sudah ada, atau buat produk baru dengan Kode = SKU. Produk baru berstok 0, jadi catat dulu pembelian atau penyesuaian stoknya, lalu impor lagi.</p>
           <div style="overflow-x:auto"><table><tr><th>SKU</th><th class="hide-sm">Contoh nama di file</th><th class="r">Pesanan</th><th>Cocokkan ke</th><th></th></tr>
-          ${[...res.skuIssues.values()].map(e => `<tr><td>${esc(e.sku)}</td><td class="mut hide-sm">${esc(e.nama)}</td><td class="r">${e.n}</td><td>${sel('p', opts, '', `data-sku="${esc(e.sku)}"`)}</td><td><button type="button" class="sm" data-newp="${esc(e.sku)}" data-nm="${esc(e.nama)}">+ Buat produk</button> <button type="button" class="sm" data-newb="${esc(e.sku)}">Ini bundel</button></td></tr>`).join('')}</table></div>`;
+          ${[...res.skuIssues.values()].map(e => `<tr><td>${esc(e.sku)}</td><td class="mut hide-sm">${esc(e.nama)}</td><td class="r">${e.n}</td><td>${sel('p', opts, '', `data-sku="${esc(e.sku)}"`)}</td><td><button type="button" class="sm" data-newp="${esc(e.sku)}" data-nm="${esc(e.nama)}" data-q="${e.q}" data-t="${esc(e.tgl)}">+ Buat produk</button> <button type="button" class="sm" data-newb="${esc(e.sku)}">Ini bundel</button></td></tr>`).join('')}</table></div>${npHtml()}`;
         }
         const c = res.counts, skip = [...res.skippedStatus.values()].reduce((a, b) => a + b, 0);
         const rows = res.orders.slice().sort((a, b) => RANK[a.state] - RANK[b.state] || a.tanggal.localeCompare(b.tanggal)).slice(0, 150);
@@ -428,13 +462,12 @@
     if ($('#impdate')) $('#impdate').onchange = e => { imp.dateFmt = e.target.value; draw(); };
     if ($('#impstock')) $('#impstock').onchange = e => { imp.matchStock = e.target.checked; draw(); };
     $$('[data-sku]').forEach(el => el.onchange = () => { if (!el.value) return; const mm = skuMap(); mm[imp.mp + '|' + el.dataset.sku.toLowerCase()] = el.value; lsSet('velqo_skumap', mm); draw(); });
-    $$('[data-newp]').forEach(el => el.onclick = async () => {
-      const sku = el.dataset.newp;
-      if (S.Produk.some(x => String(x.kode).toLowerCase() === sku.toLowerCase())) return draw();
-      try { await Store.append('Produk', [{ id: uid(), kode: sku, nama: el.dataset.nm || sku, satuan: 'pcs', stok_min: 0 }]); toast('Produk ' + sku + ' dibuat (stok 0)'); }
-      catch (e) { toast(e.message, true); }
-      draw();
+    $$('[data-newp]').forEach(el => el.onclick = () => {
+      const t = el.dataset.t, stok = parseAmt(el.dataset.q) || 0;
+      imp.newp = { sku: el.dataset.newp, nama: el.dataset.nm || el.dataset.newp, satuan: 'pcs', qty: stok ? String(stok) : '', harga: '', tanggal: /^\d{4}-\d{2}-\d{2}$/.test(t) ? hariSebelum(t) : today(), akun: AK.modal };
+      draw(); const x = $('#npsec'); if (x) x.scrollIntoView();
     });
+    npBind();
     bdlBind();
     if ($('#impgo')) $('#impgo').onclick = doImport;
   }
