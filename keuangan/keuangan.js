@@ -312,7 +312,7 @@ const labaRugi = (from, to) => {
    kode akun beban = dicatat sebagai beban. PPN dihitung dari subtotal barang saja. */
 /* buildFaktur menyusun faktur beserta baris item, stok, dan jurnalnya TANPA menyimpan. `ctx` ({Jurnal, Stok, sm}) opsional:
    dipakai impor massal agar nomor dan stok memperhitungkan faktur sebelumnya yang belum tersimpan. */
-function buildFaktur({ jenis, tanggal, jatuh_tempo, pihak, keterangan, akun, subtotal, ppn, items, biaya, aset, ganti, sampel, akunSampel }, ctx) {
+function buildFaktur({ jenis, tanggal, jatuh_tempo, pihak, keterangan, akun, subtotal, ppn, items, biaya, diskon, aset, ganti, sampel, akunSampel }, ctx) {
   const sales = jenis === 'penjualan';
   // Sampel/affiliate: barang keluar tanpa harga. Tidak ada pendapatan dan piutang; modal barang menjadi beban sampel (bukan HPP).
   if (sampel) { if (!sales) throw new Error('Sampel hanya untuk penjualan'); ppn = false; biaya = []; aset = []; subtotal = 0; akunSampel = akunSampel || AK.sampel; if (akunSampel !== AK.sampel && !(akunBy(akunSampel) && akunBy(akunSampel).tipe === 'Beban')) throw new Error('Akun beban untuk sampel tidak valid'); }
@@ -325,7 +325,11 @@ function buildFaktur({ jenis, tanggal, jatuh_tempo, pihak, keterangan, akun, sub
       if (b.akun !== 'stok' && !(akunBy(b.akun) && akunBy(b.akun).tipe === 'Beban')) throw new Error('Akun beban untuk biaya ' + b.nama + ' tidak valid');
     });
   }
-  const capTotal = biaya.filter(b => b.akun === 'stok').reduce((a, b) => a + b.jumlah, 0);
+  // Diskon umum pembelian (bukan per item): mengurangi harga semua barang/aset secara proporsional dan mengurangi hutang.
+  diskon = sampel ? 0 : Math.round(num(diskon) || 0);
+  if (diskon < 0) throw new Error('Diskon tidak boleh negatif');
+  if (diskon && sales) throw new Error('Diskon umum hanya untuk faktur pembelian');
+  const capBiaya = biaya.filter(b => b.akun === 'stok').reduce((a, b) => a + b.jumlah, 0), capTotal = capBiaya - diskon; // capTotal = tambahan bersih ke nilai barang
   items = (items || []).filter(i => i.produk_id && num(i.qty) > 0).map(i => ({ produk_id: i.produk_id, qty: rq(i.qty), harga: sampel ? 0 : num(i.harga), sub: sampel ? 0 : i.subtotal == null ? null : Math.round(num(i.subtotal)) }));
   if (sampel && !items.length) throw new Error('Sampel butuh barang dari Persediaan (pilih produk dan jumlah)');
   aset = (aset || []).filter(a => String(a.nama || '').trim() || num(a.harga));
@@ -391,16 +395,17 @@ function buildFaktur({ jenis, tanggal, jatuh_tempo, pihak, keterangan, akun, sub
     });
     akunNew = akunBaru(asetRows.map(r => { const sg = ASET_SARAN.find(x => x[0] === r.akun); return sg ? { kode: sg[0], nama: sg[1], tipe: 'Aset', kategori: 'Aset Tetap' } : { kode: r.akun }; }).filter(a => a.nama));
   }
+  if (diskon > subtotal) throw new Error('Diskon (' + rp(diskon) + ') tidak boleh melebihi subtotal barang (' + rp(subtotal) + ')');
   const biayaTotal = biaya.reduce((a, b) => a + b.jumlah, 0);
-  const ppnAmt = ppn ? Math.round(subtotal * 0.11) : 0, total = subtotal + biayaTotal + ppnAmt;
+  const ppnAmt = ppn ? Math.round((subtotal - diskon) * 0.11) : 0, total = subtotal + biayaTotal - diskon + ppnAmt; // PPN dari harga setelah diskon
   const f = { id, jenis, nomor, tanggal, jatuh_tempo, pihak, keterangan, akun, subtotal, ppn: ppnAmt, total, terbayar: 0 };
-  const biayaRows = biaya.map(b => ({ id: uid(), faktur_id: id, nama: b.nama, jumlah: b.jumlah, akun: b.akun === 'stok' ? akun : b.akun }));
+  const biayaRows = biaya.map(b => ({ id: uid(), faktur_id: id, nama: b.nama, jumlah: b.jumlah, akun: b.akun === 'stok' ? akun : b.akun })).concat(diskon ? [{ id: uid(), faktur_id: id, nama: 'Diskon pembelian', jumlah: -diskon, akun }] : []);
   const biayaLines = biaya.filter(b => b.akun !== 'stok').map(b => ({ kode: b.akun, debit: b.jumlah, ket: 'Biaya ' + b.nama + ' - ' + pihak }));
-  const capLine = capTotal ? [{ kode: akun, debit: capTotal, ket: 'Biaya ke nilai barang: ' + biaya.filter(b => b.akun === 'stok').map(b => b.nama).join(', ') + ' - ' + pihak }] : [];
+  const capLine = capBiaya ? [{ kode: akun, debit: capBiaya, ket: 'Biaya ke nilai barang: ' + biaya.filter(b => b.akun === 'stok').map(b => b.nama).join(', ') + ' - ' + pihak }] : [];
   const asetLines = []; asetRows.forEach(r => { const l = asetLines.find(x => x.kode === r.akun); if (l) l.debit += r.harga; else asetLines.push({ kode: r.akun, debit: r.harga, ket: 'Pembelian aset - ' + pihak }); });
   const lines = sampel ? (cogs > 0 ? [{ kode: akunSampel, debit: cogs }, { kode: AK.persediaan, kredit: cogs }] : []) : sales
     ? [{ kode: AK.piutang, debit: total }, { kode: akun, kredit: subtotal }, { kode: AK.ppnKeluar, kredit: ppnAmt }, { kode: AK.pembelian, debit: cogs }, { kode: AK.persediaan, kredit: cogs }]
-    : [...(asetLines.length ? asetLines : [{ kode: akun, debit: subtotal }, ...capLine]), ...biayaLines, { kode: AK.ppnMasuk, debit: ppnAmt }, { kode: AK.hutang, kredit: total }];
+    : [...(asetLines.length ? asetLines : [{ kode: akun, debit: subtotal }, ...capLine, ...(diskon ? [{ kode: akun, kredit: diskon, ket: 'Diskon pembelian - ' + pihak }] : [])]), ...biayaLines, { kode: AK.ppnMasuk, debit: ppnAmt }, { kode: AK.hutang, kredit: total }];
   const jr = lines.length ? jurnalRows({ tanggal, nomor, keterangan: (sampel ? 'Sampel affiliate ke ' : sales ? 'Penjualan ke ' : 'Pembelian dari ') + pihak + (keterangan ? ' - ' + keterangan : ''), sumber: sampel ? 'SMP' : sales ? 'INV' : 'BILL', ref: id, lines }) : [];
   const rows = { Akun: akunNew.concat(sampel && cogs > 0 && akunSampel === AK.sampel ? akunBaru([AK_SAMPEL]) : []), Aset: asetRows, Faktur: [f], FakturItem: itemRows, FakturBiaya: Store.biayaReady ? biayaRows : [], Stok: stokRows, Jurnal: jr };
   if (ctx) { ctx.Jurnal.push(...jr); ctx.Stok.push(...stokRows); if (ctx.sm) Object.assign(ctx.sm, localStok); }
@@ -698,12 +703,15 @@ function fakturForm(jenis, ed) {
       <div class="bar" style="margin-top:8px"><button type="button" id="addbiaya">+ Biaya</button><span class="mut">Ditagihkan di faktur ini (menambah hutang). Ongkir biasanya ditambah ke nilai barang, biaya admin dicatat sebagai beban.</span></div>
       ${Store.biayaReady ? '' : '<div class="mut" style="margin-top:6px">Daftar rincian per baris belum bisa disimpan di Spreadsheet (Code.gs belum versi 4). Total, stok, dan jurnal tetap tercatat benar.</div>'}
     </div>` : ''}
-    <div class="chk full"><input type="checkbox" name="ppn" id="ppn"><label for="ppn">Kenakan PPN 11%${sales ? '' : ' (dihitung dari subtotal barang, tanpa biaya)'}</label></div>
+    ${showBiaya ? `<div class="full" id="blkDiskon"><label>Diskon pembelian (umum, bukan per item)</label>
+      <div class="bar" style="margin:0"><input type="number" name="diskon" min="0" step="any" placeholder="0" style="max-width:160px"><select name="dtipe" style="width:auto"><option value="rp">Rp</option><option value="pct">%</option></select><span class="mut">Mengurangi harga semua barang secara proporsional (modal per item ikut turun) dan mengurangi hutang.</span></div></div>` : ''}
+    <div class="chk full"><input type="checkbox" name="ppn" id="ppn"><label for="ppn">Kenakan PPN 11%${sales ? '' : ' (dihitung dari subtotal barang setelah diskon, tanpa biaya)'}</label></div>
     <div class="full mut" id="tot"></div></form>`,
     `<button data-close>Batal</button><button class="pri" id="ok">Simpan</button>`, true);
   const items = () => $$('#ff .itm tr').slice(1).map(tr => ({ tr, produk_id: $('[name=produk_id]', tr).value, qty: num($('[name=qty]', tr).value), harga: num($('[name=harga]', tr).value) }));
   const asetRows = () => $$('#ff .ast tr').slice(1).map(tr => ({ tr, nama: $('[name=anama]', tr).value.trim(), akun: $('[name=akat]', tr).value, jumlah: num($('[name=ajml]', tr).value), harga: num($('[name=aharga]', tr).value), umur: num($('[name=aumur]', tr).value), sisa: num($('[name=asisa]', tr).value) }));
   const biayaRows = () => $$('#ff .bia tr').slice(1).map(tr => ({ tr, nama: $('[name=bnama]', tr).value.trim(), jumlah: num($('[name=bjumlah]', tr).value), akun: $('[name=bakun]', tr).value }));
+  const diskonRp = sub => { const e = $('#ff').elements.diskon; if (!e) return 0; const x = num(e.value); return Math.max(0, Math.round($('#ff').elements.dtipe.value === 'pct' ? sub * Math.min(x, 100) / 100 : x)); };
   const upd = () => {
     const f = $('#ff'), md = f.elements.mode.value, manual = md === 'manual', asetMode = md === 'aset';
     $('#blkItems').style.display = md === 'items' ? '' : 'none'; $('#blkManual').style.display = manual ? '' : 'none';
@@ -722,10 +730,10 @@ function fakturForm(jenis, ed) {
         el.classList.toggle('bad', sales && qty > o.qty + EPS);
       });
     }
-    const bt = biayaRows().reduce((a, r) => a + r.jumlah, 0);
-    const pp = f.elements.ppn.checked ? Math.round(sub * .11) : 0;
-    const parts = [bt || pp ? 'barang ' + rp(sub) : '', bt ? 'biaya ' + rp(bt) : '', pp ? 'PPN ' + rp(pp) : ''].filter(Boolean);
-    $('#tot').textContent = 'Total: ' + rp(sub + bt + pp) + (parts.length > 1 ? ' (' + parts.join(' + ') + ')' : '');
+    const bt = biayaRows().reduce((a, r) => a + r.jumlah, 0), dsk = diskonRp(sub);
+    const pp = f.elements.ppn.checked ? Math.round((sub - dsk) * .11) : 0;
+    const parts = [bt || pp || dsk ? 'barang ' + rp(sub) : '', dsk ? 'diskon −' + rp(dsk) : '', bt ? 'biaya ' + rp(bt) : '', pp ? 'PPN ' + rp(pp) : ''].filter(Boolean);
+    $('#tot').textContent = 'Total: ' + rp(sub + bt - dsk + pp) + (parts.length > 1 ? ' (' + parts.join(' + ') + ')' : '') + (dsk > sub ? ' · diskon melebihi subtotal' : '');
   };
   $('#ff').oninput = upd; $('#ff').onchange = upd; upd();
   if ($('#addaset')) $('#addaset').onclick = () => { $('#ff .ast').insertAdjacentHTML('beforeend', asetRow()); };
@@ -753,7 +761,8 @@ function fakturForm(jenis, ed) {
       ast.forEach((a, i) => { const tr = $$('#ff .ast tr')[i + 1], sub = Math.round(a.harga * (W - capTot) / W), hs = Math.round(sub / a.jumlah * 100) / 100;
         $('[name=anama]', tr).value = a.nama; setSel($('[name=akat]', tr), a.akun); $('[name=ajml]', tr).value = a.jumlah; $('[name=aharga]', tr).value = hs; $('[name=aumur]', tr).value = a.umur_bulan; $('[name=asisa]', tr).value = a.nilai_sisa; });
     } else if (mode === 'manual') { setSel(fm.elements.akun, ed.akun); fm.elements.subtotal.value = ed.subtotal; }
-    if ($('#addbiaya')) bys.forEach(b => { $('#addbiaya').click(); const tr = $$('#ff .bia tr').pop(); $('[name=bnama]', tr).value = b.nama; $('[name=bjumlah]', tr).value = b.jumlah; setSel($('[name=bakun]', tr), b.akun === ed.akun || b.akun === AK.persediaan ? 'stok' : b.akun); });
+    { const dr = bys.find(b => b.jumlah < 0 && b.nama === 'Diskon pembelian'); if (dr && fm.elements.diskon) { fm.elements.diskon.value = -dr.jumlah; fm.elements.dtipe.value = 'rp'; } }
+    if ($('#addbiaya')) bys.filter(b => b.jumlah > 0).forEach(b => { $('#addbiaya').click(); const tr = $$('#ff .bia tr').pop(); $('[name=bnama]', tr).value = b.nama; $('[name=bjumlah]', tr).value = b.jumlah; setSel($('[name=bakun]', tr), b.akun === ed.akun || b.akun === AK.persediaan ? 'stok' : b.akun); });
     upd();
   }
   $('#ok').onclick = () => {
@@ -766,6 +775,7 @@ function fakturForm(jenis, ed) {
       const bs = biayaRows().filter(r => r.nama || r.jumlah);
       if (bs.some(r => !r.nama || r.jumlah <= 0)) return toast('Lengkapi nama dan jumlah di setiap baris biaya', true);
       const b0 = { jenis, tanggal: v.tanggal, jatuh_tempo: v.jatuh_tempo, pihak: v.pihak.trim(), keterangan: v.keterangan.trim(), ppn: !!v.ppn };
+      { const dk = diskonRp(ar.reduce((a, r) => a + Math.round(r.jumlah * r.harga), 0)); if (dk) b0.diskon = dk; }
       if (bs.length) b0.biaya = bs.map(r => ({ nama: r.nama, jumlah: r.jumlah, akun: r.akun }));
       return run(() => save({ ...b0, aset: ar.map(r => ({ nama: r.nama, akun: r.akun, jumlah: r.jumlah, harga: r.harga, umur: r.umur, sisa: r.sisa })) }), ed ? 'Faktur diperbarui' : 'Faktur dan aset tersimpan');
     }
@@ -773,6 +783,8 @@ function fakturForm(jenis, ed) {
     const biaya = biayaRows().filter(r => r.nama || r.jumlah);
     if (biaya.some(r => !r.nama || r.jumlah <= 0)) return toast('Lengkapi nama dan jumlah di setiap baris biaya', true);
     if (biaya.length) base.biaya = biaya.map(r => ({ nama: r.nama, jumlah: r.jumlah, akun: r.akun }));
+    const subDsk = manual ? num(v.subtotal) : items().reduce((a, r) => a + Math.round(r.qty * r.harga), 0), dsk = diskonRp(subDsk);
+    if (dsk) base.diskon = dsk;
     if (manual) {
       if (num(v.subtotal) <= 0) return toast('Subtotal wajib diisi', true);
       return run(() => save({ ...base, akun: v.akun, subtotal: num(v.subtotal) }), ed ? 'Faktur diperbarui' : 'Faktur tersimpan');
@@ -799,7 +811,7 @@ function fakturDetail(id) {
     });
   }
   const its = S.FakturItem.filter(i => i.faktur_id === f.id), ast = S.Aset.filter(a => a.faktur_id === f.id);
-  const bys = S.FakturBiaya.filter(b => b.faktur_id === f.id), biayaSum = bys.length ? bys.reduce((a, b) => a + b.jumlah, 0) : Math.max(0, f.total - f.subtotal - f.ppn);
+  const allBys = S.FakturBiaya.filter(b => b.faktur_id === f.id), bys = allBys.filter(b => b.jumlah > 0), dskSum = -allBys.filter(b => b.jumlah < 0).reduce((a, b) => a + b.jumlah, 0), biayaSum = allBys.length ? bys.reduce((a, b) => a + b.jumlah, 0) : Math.max(0, f.total - f.subtotal - f.ppn);
   const hpp = -S.Stok.filter(x => x.ref === f.id && ['jual', 'retur', 'rusak'].includes(x.jenis)).reduce((a, x) => a + x.nilai, 0);
   modal(f.nomor, `<div class="f" style="margin-bottom:12px">
     <div><div class="mut">${sales ? 'Pelanggan' : 'Pemasok'}</div>${esc(f.pihak)}</div><div><div class="mut">Status</div><span class="tag ${c}">${t}</span></div>
@@ -807,7 +819,7 @@ function fakturDetail(id) {
     ${its.length ? `<table style="margin-bottom:10px"><tr><th>Produk</th><th class="r">Qty</th><th class="r hide-sm">Harga satuan</th><th class="r">Subtotal</th></tr>${its.map(i => { const pr = produkBy(i.produk_id); return `<tr><td>${esc(produkNama(i.produk_id))}</td><td class="r">${fq(i.qty)} ${esc(pr ? pr.satuan : '')}</td><td class="r hide-sm">${rp(i.harga)}</td><td class="r">${rp(i.subtotal)}</td></tr>`; }).join('')}</table>` : ''}
     ${ast.length ? `<table style="margin-bottom:10px"><tr><th>Aset tercatat</th><th>Kategori</th><th class="r">Harga perolehan</th></tr>${ast.map(a => `<tr><td>${esc(a.kode)} · ${esc(a.nama)}${a.jumlah !== 1 ? ' <span class="mut">×' + fq(a.jumlah) + '</span>' : ''}</td><td class="mut">${esc(akunNama(a.akun))}</td><td class="r">${rp(a.harga)}</td></tr>`).join('')}</table>` : ''}
     ${bys.length ? `<table style="margin-bottom:10px"><tr><th>Biaya tambahan</th><th>Dicatat sebagai</th><th class="r">Jumlah</th></tr>${bys.map(b => `<tr><td>${esc(b.nama)}</td><td class="mut">${b.akun === AK.persediaan ? 'Nilai persediaan' : esc(akunNama(b.akun))}</td><td class="r">${rp(b.jumlah)}</td></tr>`).join('')}</table>` : ''}
-    <table><tr><td>Subtotal${biayaSum ? ' barang' : ''}</td><td class="r">${rp(f.subtotal)}</td></tr>${biayaSum ? `<tr><td>Biaya tambahan</td><td class="r">${rp(biayaSum)}</td></tr>` : ''}<tr><td>PPN</td><td class="r">${rp(f.ppn)}</td></tr><tr class="t"><td>Total</td><td class="r">${rp(f.total)}</td></tr>${sales ? returRow(f) : ''}<tr><td>${sales ? 'Diterima' : 'Dibayar'}</td><td class="r">${rp(sales ? f.terbayar - returKredit(f) : f.terbayar)}</td></tr><tr class="t"><td>Sisa</td><td class="r">${rp(sisa)}</td></tr>${hpp > 0 ? `<tr><td class="mut">HPP (modal barang terjual)</td><td class="r mut">${rp(hpp)}</td></tr>` : ''}</table>
+    <table><tr><td>Subtotal${biayaSum || dskSum ? ' barang' : ''}</td><td class="r">${rp(f.subtotal)}</td></tr>${dskSum ? `<tr><td>Diskon pembelian</td><td class="r">−${rp(dskSum)}</td></tr>` : ''}${biayaSum ? `<tr><td>Biaya tambahan</td><td class="r">${rp(biayaSum)}</td></tr>` : ''}<tr><td>PPN</td><td class="r">${rp(f.ppn)}</td></tr><tr class="t"><td>Total</td><td class="r">${rp(f.total)}</td></tr>${sales ? returRow(f) : ''}<tr><td>${sales ? 'Diterima' : 'Dibayar'}</td><td class="r">${rp(sales ? f.terbayar - returKredit(f) : f.terbayar)}</td></tr><tr class="t"><td>Sisa</td><td class="r">${rp(sisa)}</td></tr>${hpp > 0 ? `<tr><td class="mut">HPP (modal barang terjual)</td><td class="r mut">${rp(hpp)}</td></tr>` : ''}</table>
     ${jmlKas > f.terbayar + 0.5 ? `<div class="note" style="margin-top:12px">Jurnal kas ${rp(jmlKas)} lebih besar dari jumlah terbayar ${rp(f.terbayar)}, selisih ${rp(jmlKas - f.terbayar)}. Kemungkinan ada pembayaran yang tersimpan dua kali.${dupIds.length ? ` <button class="sm dan" id="fixdup">Hapus ${dupIds.length} baris jurnal ganda</button>` : ' Periksa di Jurnal Umum.'}</div>` : ''}
     ${sales ? sampelNote(f) + returSection(f) : ''}<h3 style="margin:14px 0 6px">Riwayat ${sales ? 'penerimaan' : 'pembayaran'}</h3>${pays.length ? `<table>${pays.map((j, i) => `<tr><td>${tgl(j.tanggal)}<div class="mut show-sm" style="font-size:12px">${esc(j.nomor)}</div></td><td class="hide-sm">${esc(j.nomor)}</td><td class="hide-sm">${esc(akunNama(j.kode_akun))}</td><td class="r">${rp(j.debit + j.kredit)}</td><td class="r pay-act">${pays.findIndex(x => x.nomor === j.nomor) === i ? `${S.Jurnal.filter(x => x.ref === f.id && x.nomor === j.nomor).length === 2 ? `<button class="sm" data-pe="${esc(j.nomor)}">Edit</button> ` : ''}<button class="sm dan" data-pd="${esc(j.nomor)}">Hapus</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="mut">Belum ada</div>'}${buktiPanel('faktur', f.id)}${potong.length ? `<h3 style="margin:14px 0 6px">Potongan marketplace</h3><table>${potong.map(j => `<tr><td>${esc(akunNama(j.kode_akun))}</td><td class="r">${rp(j.debit - j.kredit)}</td></tr>`).join('')}</table>` : ''}`,
     `${f.terbayar === 0 ? '<button class="dan" id="del" style="margin-right:auto">Hapus faktur</button>' : ''}<button id="edf" ${f.terbayar === 0 ? '' : 'title="Hapus pembayaran dulu"'}>Edit faktur</button>${sales ? sampelBtn(f) : ''}${sales && !isSampel(f) ? '<button id="rtr">Retur</button>' : ''}<button data-close>Tutup</button>${sisa > 0.005 ? `<button class="pri" id="pay">${sales ? 'Terima pembayaran' : 'Bayar'}</button>` : ''}`);

@@ -219,3 +219,12 @@ Tab **Laporan → Arus Kas** (juga di Excel, lembar "Arus Kas", dan pilihan "Aru
 - **Investasi:** perubahan akun kategori *Aset Tetap* (perolehan = negatif).
 - **Pendanaan:** perubahan akun Ekuitas (setoran modal, prive) dan kewajiban yang namanya/kategorinya mengandung "panjang", "pinjaman", "pembiayaan", "leasing" atau "kredit".
 - Kas & bank awal + kenaikan kas bersih = kas & bank akhir; ada penanda ✓ bila cocok dengan saldo Neraca. Bila tidak cocok, penyebabnya biasanya akun yang kategorinya salah (mis. akun kas yang bukan kategori "Kas & Bank").
+
+## Diskon umum pada pembelian
+
+Form **Faktur Pembelian** punya kolom **Diskon pembelian (umum, bukan per item)**, dalam Rp atau %. Diskon ini:
+- mengurangi hutang (total faktur),
+- dibagi proporsional ke nilai semua barang (atau aset), sehingga modal per item dan rata-rata persediaan ikut turun,
+- mengurangi dasar PPN (PPN dihitung dari subtotal barang setelah diskon, tanpa biaya tambahan).
+
+Contoh: barang Rp 1.000.000, diskon Rp 100.000, ongkir Rp 50.000 (ditambah ke nilai barang), PPN 11%: PPN Rp 99.000, total hutang Rp 1.049.000, nilai persediaan Rp 950.000. Di jurnal, diskon muncul sebagai kredit ke akun persediaan. Diskon tersimpan di rincian faktur sebagai baris "Diskon pembelian" bernilai negatif (tanpa perubahan Apps Script), tampil di detail faktur, dan terisi kembali saat faktur diedit. Tidak tersedia untuk penjualan.
